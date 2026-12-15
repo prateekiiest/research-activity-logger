@@ -30,7 +30,7 @@ jobs:
         with:
           python-version: '3.12'
       - name: Check JavaScript syntax
-        run: node --check vscode-provenance/extension.js
+        run: node --check vscode-provenance/extension.js && node --check vscode-provenance/classify.js
       - name: Validate extension manifest and Cursor hook config
         run: |
           python -m json.tool vscode-provenance/package.json >/dev/null

@@ -12,7 +12,7 @@ if [[ ! -e "$TARGET/.git" ]]; then
   exit 2
 fi
 mkdir -p "$TARGET/scripts" "$TARGET/.github/workflows" "$TARGET/docs/provenance" "$TARGET/schemas"
-for name in macos_provenance.py cold_turkey_stats.py install_macos_provenance.py verify_macos_provenance.py export_public_evidence.py analyze_research_evidence.py verify_reviewer_package.py; do
+for name in macos_provenance.py cold_turkey_stats.py install_macos_provenance.py verify_macos_provenance.py export_public_evidence.py analyze_research_evidence.py verify_reviewer_package.py tex_authorship_audit.py; do
   cp "$SOURCE/$name" "$TARGET/scripts/$name"
 done
 cp "$TOOL_ROOT/docs/reviewer-guide.md" "$TARGET/docs/provenance/REVIEWER_GUIDE.md"
@@ -24,6 +24,14 @@ if [[ ! -e "$WORKFLOW" ]]; then
   echo "Installed GitHub Actions workflow: .github/workflows/research-provenance.yml"
 else
   echo "Existing $WORKFLOW found; not overwriting it. Review the template at $TOOL_ROOT/templates/research-project-provenance.yml and merge manually if desired."
+fi
+RECOMMEND="$TARGET/.vscode/extensions.json"
+if [[ ! -e "$RECOMMEND" ]]; then
+  mkdir -p "$TARGET/.vscode"
+  cp "$TOOL_ROOT/templates/vscode-extensions.json" "$RECOMMEND"
+  echo "Added VS Code extension recommendations: .vscode/extensions.json"
+else
+  echo "Existing .vscode/extensions.json found; not overwriting it. Recommended companions: odv-hu.tex-authorship, iamhyc.overleaf-workshop (optional: inlinr.inlinr-vscode)."
 fi
 touch "$TARGET/.gitignore"
 if ! grep -qxF '.writing-provenance/' "$TARGET/.gitignore"; then

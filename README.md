@@ -72,6 +72,8 @@ On macOS, with Python 3, Git, Node.js/npm, and VS Code installed, run this once 
 bash ~/research-activity-logger/scripts/setup_research_provenance.sh ~/work/my-paper
 ```
 
+Add `--with-companions` before the path to also install the TeX Authorship and Overleaf Workshop VS Code extensions (see [companion integrations](docs/companion-integrations.md)).
+
 The installer packages and installs the VS Code extension, installs the background macOS collector, adds the private evidence directory to `.gitignore`, and installs Cursor hooks only if doing so will not overwrite an existing Cursor hook configuration. It does not overwrite your existing project files other than the intended `.gitignore` addition and supplied runtime scripts. The VS Code `code` command must be available on your PATH; if it is not, use VS Code's `Shell Command: Install 'code' command in PATH` command and rerun the installer.
 
 Then open the research project in VS Code and run **Writing Provenance: Initialize This Research Workspace** from the Command Palette. Confirm the consent prompt to enable editor metadata capture. This is the one-time workspace opt-in; tracking remains disabled until you explicitly confirm.
@@ -250,7 +252,23 @@ An optional VS Code extension records hashes and metadata for supported unsaved-
 
 ### Overleaf
 
-If you use Overleaf Git integration, synchronize the project into the local Git working tree monitored by the collector. The collector observes the resulting local saved files and Git HEAD. If Overleaf uses a separate local clone, install the collector in that clone as well. Synchronization remains under your control; the collector does not need or store Overleaf credentials.
+There are three ways to bring Overleaf work into the record:
+
+- **Overleaf Workshop, Local Replica (recommended).** Open the Overleaf project with the [Overleaf Workshop](https://github.com/overleaf-workshop/Overleaf-Workshop) VS Code extension's *Open Project Locally*, into a folder inside the monitored repository. Every edit is then an ordinary local edit seen by the collector, the VS Code extension and Git. No paid Overleaf plan is needed.
+- **Overleaf Workshop, remote mode.** The VS Code extension (v0.2+) also logs edits to `overleaf-workshop://` documents, tagged `document_source: overleaf-workshop-remote`. Set `writingProvenance.evidenceRoot` to your research repository to keep these events in the same log.
+- **Overleaf Git integration.** Synchronize the project into the local Git working tree monitored by the collector. The collector observes the resulting saved files and Git HEAD, one snapshot per sync. Synchronization remains under your control; the collector does not need or store Overleaf credentials.
+
+Edits made in the Overleaf web editor itself are visible only after one of these syncs.
+
+### LaTeX authorship declarations (TeX Authorship)
+
+With [TeX Authorship](https://github.com/odv-hu/tex-authorship), you mark pasted AI, co-author and reference text with comment markers such as `%[&AI: Claude]`. The VS Code extension logs declaration counts on save. `scripts/tex_authorship_audit.py` reports declared word shares, a per-commit timeline and the state just before a “Removed Authorship” cleanup commit. The evidence report includes all of this in its *LaTeX authorship declarations* section. Markers are self-declarations; unmarked text cannot be classified.
+
+### inlinr
+
+[inlinr](https://github.com/inlinrhq/inlinr-vscode) provides a cloud dashboard of time and AI-tool attribution. Its data lives on inlinr.com, so the logger records only whether it is installed. See the privacy note in the [companion guide](docs/companion-integrations.md#inlinr-time-and-ai-tool-attribution).
+
+See the [LaTeX, Overleaf and AI-tool companions guide](docs/companion-integrations.md) for setup and interpretation.
 
 ## Optional: independent timestamping
 
@@ -297,6 +315,8 @@ The suite includes descriptive stylometric features, optional open text-classifi
 | Verify event chains and snapshots | `python3 scripts/verify_macos_provenance.py --snapshots` |
 | Generate the reviewer-facing report | `python3 scripts/analyze_research_evidence.py` |
 | Generate sanitized artifact evidence | `python3 scripts/export_public_evidence.py` |
+| Summarize LaTeX authorship declarations | `python3 scripts/tex_authorship_audit.py --timeline 30` |
+| Include an Overleaf Workshop remote-mode log | `python3 scripts/analyze_research_evidence.py --overleaf-workshop-log <path>/vscode-events.jsonl` |
 | Disable Cursor hook recording | `python3 .cursor/hooks/record_provenance.py --disable` |
 | Uninstall the background service | `python3 scripts/install_macos_provenance.py --uninstall --root /absolute/path/to/project` |
 
@@ -307,6 +327,7 @@ Uninstalling the LaunchAgent does not delete the evidence already stored in `.wr
 - [macOS automatic provenance: installation and operations](docs/macos-automatic-provenance.md)
 - [Research evidence report: outputs and interpretation](docs/research-evidence-report.md)
 - [VS Code/Cursor integration](vscode-provenance/README.md)
+- [LaTeX, Overleaf and AI-tool companions](docs/companion-integrations.md)
 - [AI detector suite](docs/ai-detector-suite.md)
 
 ## Repository structure
@@ -332,7 +353,8 @@ This project is designed to support transparent research-process documentation. 
 - The collector observes saved-file states and periodic scans; it does not record every keystroke or reconstruct unsaved work.
 - Polling can miss intermediate changes that occur and revert between scans.
 - Cursor and VS Code integrations cover only the supported events exposed to their integrations. They do not provide universal AI-use detection.
-- Overleaf activity is observed after synchronization into a monitored local working tree.
+- Overleaf activity is observed through Overleaf Workshop in VS Code, or after synchronization into a monitored local working tree; edits in the Overleaf web editor are not observed live.
+- TeX Authorship markers record what the writer declared; undeclared AI text is not identified.
 - The collector does not record browser history, clipboard contents, screenshots, private thoughts, arbitrary terminal commands, or the full runtime state of every experiment.
 - Local records can be stopped, deleted, or modified by someone with control of the machine. Hash-chain verification checks the consistency of available records, not their completeness or resistance to a determined administrator.
 - Missing events are not evidence that an activity did not occur. A report must not be presented as proof of human authorship or proof that AI was never used.

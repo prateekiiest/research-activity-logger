@@ -1,28 +1,355 @@
+'use strict';
 const vscode = require('vscode');
 const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
-let enabled = false;
-let extensionContext;
-const lastHashes = new Map();
+const {
+  AI_EXTENSIONS, COMPANIONS, classifyChange, texAuthorshipSummary, overleafPath,
+} = require('./classify');
+
 const DIR = '.writing-provenance';
 const LOG = 'vscode-events.jsonl';
 const ZERO = '0'.repeat(64);
-function hash(v) { return crypto.createHash('sha256').update(v).digest('hex'); }
-function canonical(v) { return JSON.stringify(v); }
-function root() { return vscode.workspace.workspaceFolders?.[0]?.uri.fsPath; }
-function paths() { const r=root(); if(!r) throw new Error('Open a workspace folder first.'); const dir=path.join(r,DIR); return {dir,log:path.join(dir,LOG),snapshots:path.join(dir,'vscode-snapshots')}; }
-function rel(doc) { const r=root(); if(r&&doc.uri.scheme==='file'){const p=path.relative(r,doc.uri.fsPath);if(!p.startsWith('..')&&!path.isAbsolute(p))return p;} return path.basename(doc.uri.fsPath); }
-function eligible(doc) { if(!doc||doc.isClosed||doc.uri.scheme!=='file'||!root())return false;const p=path.relative(root(),doc.uri.fsPath);if(p.startsWith('..')||path.isAbsolute(p)||p.split(path.sep).includes(DIR)||p.split(path.sep).includes('.git'))return false;return vscode.workspace.getConfiguration('writingProvenance').get('trackExtensions',[]).includes(path.extname(doc.uri.fsPath).toLowerCase()); }
-function lastEventHash(log) { if(!fs.existsSync(log))return ZERO;const lines=fs.readFileSync(log,'utf8').split('\n').filter(Boolean);if(!lines.length)return ZERO;try{return JSON.parse(lines[lines.length-1]).event_hash||ZERO;}catch(_){return 'INVALID_LOG';} }
-function append(fields) { const p=paths();fs.mkdirSync(p.dir,{recursive:true,mode:0o700});const e={schema:'writing-provenance/v1',observed_at_utc:new Date().toISOString(),event_id:crypto.randomUUID(),...fields,previous_event_hash:lastEventHash(p.log)};e.event_hash=hash(canonical(e));fs.appendFileSync(p.log,canonical(e)+'\n',{encoding:'utf8',mode:0o600,flag:'a'});try{fs.chmodSync(p.log,0o600);}catch(_){}return e; }
-function bufferHash(doc){return hash(doc.getText());}
-function record(doc,type,metadata={}) { if(!enabled||!eligible(doc))return;const digest=bufferHash(doc),key=doc.uri.toString(),prior=lastHashes.get(key)||null;if(prior===digest&&type!=='document_opened')return;const e={event_type:type,evidence_class:'editor_observed',path:rel(doc),document_version:doc.version,buffer_sha256:digest,previous_buffer_sha256:prior,is_dirty:doc.isDirty,character_count:doc.getText().length,...metadata,content_recorded:false,interpretation:'Observed editor buffer state; does not identify who or what produced the text.'};if(vscode.workspace.getConfiguration('writingProvenance').get('storeBufferSnapshots',false)){const p=paths();fs.mkdirSync(p.snapshots,{recursive:true,mode:0o700});const name=digest+'.txt',dest=path.join(p.snapshots,name);if(!fs.existsSync(dest))fs.writeFileSync(dest,doc.getText(),{encoding:'utf8',mode:0o600,flag:'wx'});e.snapshot=path.relative(p.dir,dest);e.content_recorded=true;}append(e);lastHashes.set(key,digest); }
-async function enable(){if(!root())return void vscode.window.showWarningMessage('Open a workspace folder before enabling tracking.');const a=await vscode.window.showWarningMessage('Enable local editor tracking? Records paths, timestamps, buffer hashes, version numbers and change metadata in .writing-provenance/. Unsaved text is hashed but not stored by default. No data is uploaded. This is not keystroke logging and cannot automatically observe AI chats.',{modal:true},'Enable tracking');if(a!=='Enable tracking')return;enabled=true;await extensionContext.workspaceState.update('trackingEnabled',true);vscode.workspace.textDocuments.forEach(d=>record(d,'opened_or_baseline'));vscode.window.showInformationMessage('Writing Provenance enabled for this VS Code window. Logs stay local.');}
-async function disable(){enabled=false;await extensionContext.workspaceState.update('trackingEnabled',false);vscode.window.showInformationMessage('Writing Provenance disabled.');}
-async function initialize(){const r=root();if(!r)return void vscode.window.showWarningMessage('Open a research workspace folder first.');const git=path.join(r,'.git');if(!fs.existsSync(git))return void vscode.window.showWarningMessage('Initialize this folder as a Git repository first; provenance setup will not do that automatically.');const ignore=path.join(r,'.gitignore');let body=fs.existsSync(ignore)?fs.readFileSync(ignore,'utf8'):'';if(!body.split(/\r?\n/).includes('.writing-provenance/')){fs.appendFileSync(ignore,(body&&!body.endsWith('\n')?'\n':'')+'\n# Private local research provenance\n.writing-provenance/\n',{encoding:'utf8',mode:0o600});}const choice=await vscode.window.showWarningMessage('Initialize local provenance for this workspace? This adds .writing-provenance/ to .gitignore and enables editor metadata capture after a second explicit confirmation. No document text is stored by default and nothing is uploaded.',{modal:true},'Continue');if(choice==='Continue')await enable();}
-function verify(){let p;try{p=paths();}catch(e){return void vscode.window.showErrorMessage(e.message);}if(!fs.existsSync(p.log))return void vscode.window.showInformationMessage('No provenance log exists yet.');const lines=fs.readFileSync(p.log,'utf8').split('\n').filter(Boolean);let prev=ZERO;for(let i=0;i<lines.length;i++){let e;try{e=JSON.parse(lines[i]);}catch(_){return void vscode.window.showErrorMessage('Invalid JSON on line '+(i+1));}const stored=e.event_hash,copy={...e};delete copy.event_hash;if(e.previous_event_hash!==prev||hash(canonical(copy))!==stored)return void vscode.window.showErrorMessage('Hash-chain verification failed at line '+(i+1)+'.');prev=stored;}vscode.window.showInformationMessage('Hash chain valid for '+lines.length+' events. A local user can rewrite and re-hash the entire log; externally anchor the final hash for stronger evidence.');}
-function status(){vscode.window.showInformationMessage('Writing Provenance is '+(enabled?'ENABLED':'DISABLED')+'. Logs are local; no raw document text is stored by default.');}
-async function activate(context){extensionContext=context;enabled=context.workspaceState.get('trackingEnabled',false);context.subscriptions.push(vscode.commands.registerCommand('writingProvenance.initialize',initialize),vscode.commands.registerCommand('writingProvenance.enable',enable),vscode.commands.registerCommand('writingProvenance.disable',disable),vscode.commands.registerCommand('writingProvenance.verifyLog',verify),vscode.commands.registerCommand('writingProvenance.status',status),vscode.workspace.onDidChangeTextDocument(e=>{if(enabled&&eligible(e.document))record(e.document,e.document.isDirty?'unsaved_buffer_changed':'document_changed',{change_count:e.contentChanges.length,changed_ranges:e.contentChanges.map(c=>({range_length:c.rangeLength,inserted_characters:c.text.length}))});}),vscode.workspace.onDidSaveTextDocument(d=>record(d,'document_saved')),vscode.workspace.onDidOpenTextDocument(d=>record(d,'document_opened')),vscode.workspace.onDidCloseTextDocument(d=>{if(enabled&&eligible(d))append({event_type:'document_closed',evidence_class:'editor_observed',path:rel(d),buffer_sha256:bufferHash(d),is_dirty:d.isDirty,interpretation:'Close event observed; unsaved content may be lost.'});lastHashes.delete(d.uri.toString());}));if(enabled)vscode.workspace.textDocuments.forEach(d=>record(d,'opened_or_baseline'));}
-function deactivate(){enabled=false;}
-module.exports={activate,deactivate};
+const OVERLEAF_SCHEME = 'overleaf-workshop';
+
+let enabled = false;
+let extensionContext;
+const lastHashes = new Map();
+const lastTexSummaries = new Map();
+let lastEnvironment = null;
+
+const cfg = () => vscode.workspace.getConfiguration('writingProvenance');
+const hash = (v) => crypto.createHash('sha256').update(v).digest('hex');
+const canonical = (v) => JSON.stringify(v);
+
+// ---------------------------------------------------------------------------
+// Where evidence is written
+// ---------------------------------------------------------------------------
+
+function hasLocalWorkspace() {
+  return (vscode.workspace.workspaceFolders || []).some((f) => f.uri.scheme === 'file');
+}
+
+function hasOverleafWorkspace() {
+  return (vscode.workspace.workspaceFolders || []).some((f) => f.uri.scheme === OVERLEAF_SCHEME);
+}
+
+/** First local (file:) workspace folder, else the configured evidence root, else extension storage for Overleaf remote mode. */
+function root() {
+  const local = (vscode.workspace.workspaceFolders || []).find((f) => f.uri.scheme === 'file');
+  if (local) return local.uri.fsPath;
+  const configured = cfg().get('evidenceRoot', '');
+  if (configured) return configured;
+  if (extensionContext && hasOverleafWorkspace()) {
+    return path.join(extensionContext.globalStorageUri.fsPath, 'overleaf-workshop-evidence');
+  }
+  return undefined;
+}
+
+function paths() {
+  const r = root();
+  if (!r) throw new Error('Open a workspace folder first.');
+  const dir = path.join(r, DIR);
+  return { dir, log: path.join(dir, LOG), snapshots: path.join(dir, 'vscode-snapshots') };
+}
+
+// ---------------------------------------------------------------------------
+// Which documents are tracked
+// ---------------------------------------------------------------------------
+
+function isOverleaf(doc) { return doc.uri.scheme === OVERLEAF_SCHEME; }
+
+function rel(doc) {
+  if (isOverleaf(doc)) return overleafPath(doc.uri.path);
+  const r = root();
+  if (r && doc.uri.scheme === 'file') {
+    const p = path.relative(r, doc.uri.fsPath);
+    if (!p.startsWith('..') && !path.isAbsolute(p)) return p;
+  }
+  return path.basename(doc.uri.fsPath);
+}
+
+function tracksExtension(filePath) {
+  return cfg().get('trackExtensions', []).includes(path.extname(filePath).toLowerCase());
+}
+
+function eligible(doc) {
+  if (!doc || doc.isClosed || !root()) return false;
+  if (isOverleaf(doc)) return cfg().get('trackOverleafWorkshop', true) && tracksExtension(doc.uri.path);
+  if (doc.uri.scheme !== 'file') return false;
+  const p = path.relative(root(), doc.uri.fsPath);
+  if (p.startsWith('..') || path.isAbsolute(p)) return false;
+  const parts = p.split(path.sep);
+  if (parts.includes(DIR) || parts.includes('.git')) return false;
+  return tracksExtension(doc.uri.fsPath);
+}
+
+function sourceFields(doc) {
+  return isOverleaf(doc) ? { document_source: 'overleaf-workshop-remote' } : {};
+}
+
+// ---------------------------------------------------------------------------
+// Hash-chained append-only log (format unchanged from v0.1)
+// ---------------------------------------------------------------------------
+
+function lastEventHash(log) {
+  if (!fs.existsSync(log)) return ZERO;
+  const lines = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean);
+  if (!lines.length) return ZERO;
+  try { return JSON.parse(lines[lines.length - 1]).event_hash || ZERO; } catch (_) { return 'INVALID_LOG'; }
+}
+
+function append(fields) {
+  const p = paths();
+  fs.mkdirSync(p.dir, { recursive: true, mode: 0o700 });
+  const e = {
+    schema: 'writing-provenance/v1',
+    observed_at_utc: new Date().toISOString(),
+    event_id: crypto.randomUUID(),
+    ...fields,
+    previous_event_hash: lastEventHash(p.log),
+  };
+  e.event_hash = hash(canonical(e));
+  fs.appendFileSync(p.log, canonical(e) + '\n', { encoding: 'utf8', mode: 0o600, flag: 'a' });
+  try { fs.chmodSync(p.log, 0o600); } catch (_) { /* best effort */ }
+  return e;
+}
+
+// ---------------------------------------------------------------------------
+// Document events
+// ---------------------------------------------------------------------------
+
+/** Capture buffer state synchronously, before any await can let it change. */
+function snapshotOf(doc) {
+  const text = doc.getText();
+  return { text, digest: hash(text), version: doc.version, dirty: doc.isDirty };
+}
+
+function record(doc, type, metadata = {}, snap = snapshotOf(doc)) {
+  if (!enabled || !eligible(doc)) return;
+  const key = doc.uri.toString();
+  const prior = lastHashes.get(key) || null;
+  if (prior === snap.digest && type !== 'document_opened') return;
+  const e = {
+    event_type: type,
+    evidence_class: 'editor_observed',
+    path: rel(doc),
+    ...sourceFields(doc),
+    document_version: snap.version,
+    buffer_sha256: snap.digest,
+    previous_buffer_sha256: prior,
+    is_dirty: snap.dirty,
+    character_count: snap.text.length,
+    ...metadata,
+    content_recorded: false,
+    interpretation: 'Observed editor buffer state; does not identify who or what produced the text.',
+  };
+  if (cfg().get('storeBufferSnapshots', false)) {
+    const p = paths();
+    fs.mkdirSync(p.snapshots, { recursive: true, mode: 0o700 });
+    const dest = path.join(p.snapshots, snap.digest + '.txt');
+    if (!fs.existsSync(dest)) fs.writeFileSync(dest, snap.text, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    e.snapshot = path.relative(p.dir, dest);
+    e.content_recorded = true;
+  }
+  append(e);
+  lastHashes.set(key, snap.digest);
+}
+
+async function onChange(e) {
+  if (!enabled || !eligible(e.document) || !e.contentChanges.length) return;
+  const snap = snapshotOf(e.document);
+  const isUndoRedo = e.reason === vscode.TextDocumentChangeReason.Undo || e.reason === vscode.TextDocumentChangeReason.Redo;
+  let ranges = e.contentChanges.map((c) => classifyChange(c, { isUndoRedo }));
+  if (cfg().get('matchClipboardOnBulkInsert', false) && ranges.some((r) => r.shape === 'bulk_insert')) {
+    let clip = null;
+    try { clip = await vscode.env.clipboard.readText(); } catch (_) { clip = null; }
+    if (clip !== null) {
+      // Compared in memory only; clipboard text is never stored or hashed into the log.
+      const norm = (s) => s.replace(/\r\n/g, '\n').trim();
+      const c = norm(clip);
+      ranges = e.contentChanges.map((ch) => classifyChange(ch, {
+        isUndoRedo,
+        clipboardMatch: c.length > 0 && norm(ch.text) === c,
+      }));
+    }
+  }
+  const shapes = {};
+  for (const r of ranges) shapes[r.shape] = (shapes[r.shape] || 0) + 1;
+  record(e.document, snap.dirty ? 'unsaved_buffer_changed' : 'document_changed', {
+    change_count: e.contentChanges.length,
+    change_shapes: shapes,
+    changed_ranges: ranges,
+    classification_note: 'Edit shape only (typed / small_insert / bulk_insert / deletion / undo_redo). Bulk inserts include pastes, snippets, formatting and AI completions alike.',
+  }, snap);
+}
+
+function recordTexAuthorship(doc, trigger) {
+  if (!enabled || !eligible(doc) || !cfg().get('recordTexAuthorship', true)) return;
+  const name = isOverleaf(doc) ? doc.uri.path : doc.uri.fsPath;
+  if (path.extname(name).toLowerCase() !== '.tex') return;
+  const text = doc.getText();
+  const summary = texAuthorshipSummary(text);
+  const anyMarkers = Object.values(summary.passages).some((n) => n > 0) || summary.marker_problems > 0;
+  const key = doc.uri.toString();
+  const fingerprint = canonical(summary);
+  if (lastTexSummaries.get(key) === fingerprint) return;
+  const seenBefore = lastTexSummaries.has(key);
+  lastTexSummaries.set(key, fingerprint);
+  if (!anyMarkers && !seenBefore) return; // nothing declared yet: stay quiet
+  append({
+    event_type: 'tex_authorship_summary',
+    evidence_class: 'self_declared',
+    path: rel(doc),
+    ...sourceFields(doc),
+    trigger,
+    buffer_sha256: hash(text),
+    ...summary,
+    content_recorded: false,
+    interpretation: 'Counts of passages the writer declared with TeX Authorship markers. Self-declaration, not detection; undeclared AI text is not visible here.',
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Editor environment: AI assistants and companion extensions (presence only)
+// ---------------------------------------------------------------------------
+
+function environmentSnapshot() {
+  const ai = [];
+  for (const [id, tool] of Object.entries(AI_EXTENSIONS)) {
+    const ext = vscode.extensions.getExtension(id);
+    if (ext) ai.push({ id, tool, active: ext.isActive, version: ext.packageJSON ? ext.packageJSON.version : null });
+  }
+  const companions = [];
+  for (const [id, name] of Object.entries(COMPANIONS)) {
+    const ext = vscode.extensions.getExtension(id);
+    companions.push({ id, name, installed: Boolean(ext), active: Boolean(ext && ext.isActive), version: ext && ext.packageJSON ? ext.packageJSON.version : null });
+  }
+  const app = vscode.env.appName;
+  const builtIn = /cursor/i.test(app) ? 'cursor' : /windsurf/i.test(app) ? 'windsurf' : null;
+  return { editor_app: app, editor_builtin_ai: builtIn, ai_extensions_installed: ai, companion_extensions: companions, overleaf_workspace_open: hasOverleafWorkspace() };
+}
+
+function recordEnvironment(trigger) {
+  if (!enabled || !root()) return;
+  const env = environmentSnapshot();
+  const fingerprint = root() + '\n' + canonical(env); // re-record when the evidence location changes
+  if (fingerprint === lastEnvironment) return;
+  lastEnvironment = fingerprint;
+  append({
+    event_type: 'editor_environment_observed',
+    evidence_class: 'environment_observed',
+    trigger,
+    ...env,
+    interpretation: 'Installed/active extensions at this time. Presence of an AI assistant is not evidence that it was used.',
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Commands
+// ---------------------------------------------------------------------------
+
+async function enable() {
+  if (!root()) return void vscode.window.showWarningMessage('Open a workspace folder before enabling tracking.');
+  const a = await vscode.window.showWarningMessage(
+    'Enable local editor tracking? Records paths, timestamps, buffer hashes, version numbers, edit shapes (typed / bulk insert / deletion), TeX Authorship declaration counts and which AI/companion extensions are installed, in .writing-provenance/. Unsaved text is hashed but not stored by default. No data is uploaded. This is not keystroke logging and cannot automatically observe AI chats.',
+    { modal: true }, 'Enable tracking');
+  if (a !== 'Enable tracking') return;
+  enabled = true;
+  await extensionContext.workspaceState.update('trackingEnabled', true);
+  baseline();
+  vscode.window.showInformationMessage('Writing Provenance enabled for this VS Code window. Logs stay local: ' + paths().dir);
+}
+
+async function disable() {
+  enabled = false;
+  await extensionContext.workspaceState.update('trackingEnabled', false);
+  vscode.window.showInformationMessage('Writing Provenance disabled.');
+}
+
+async function initialize() {
+  const r = root();
+  if (!r) return void vscode.window.showWarningMessage('Open a research workspace folder first.');
+  if (hasLocalWorkspace()) {
+    if (!fs.existsSync(path.join(r, '.git'))) return void vscode.window.showWarningMessage('Initialize this folder as a Git repository first; provenance setup will not do that automatically.');
+    const ignore = path.join(r, '.gitignore');
+    const body = fs.existsSync(ignore) ? fs.readFileSync(ignore, 'utf8') : '';
+    if (!body.split(/\r?\n/).includes('.writing-provenance/')) {
+      fs.appendFileSync(ignore, (body && !body.endsWith('\n') ? '\n' : '') + '\n# Private local research provenance\n.writing-provenance/\n', { encoding: 'utf8', mode: 0o600 });
+    }
+  }
+  const choice = await vscode.window.showWarningMessage(
+    'Initialize local provenance for this workspace? For local folders this adds .writing-provenance/ to .gitignore. Editor metadata capture starts after a second explicit confirmation. No document text is stored by default and nothing is uploaded.',
+    { modal: true }, 'Continue');
+  if (choice === 'Continue') await enable();
+}
+
+function verify() {
+  let p;
+  try { p = paths(); } catch (e) { return void vscode.window.showErrorMessage(e.message); }
+  if (!fs.existsSync(p.log)) return void vscode.window.showInformationMessage('No provenance log exists yet.');
+  const lines = fs.readFileSync(p.log, 'utf8').split('\n').filter(Boolean);
+  let prev = ZERO;
+  for (let i = 0; i < lines.length; i++) {
+    let e;
+    try { e = JSON.parse(lines[i]); } catch (_) { return void vscode.window.showErrorMessage('Invalid JSON on line ' + (i + 1)); }
+    const stored = e.event_hash;
+    const copy = { ...e };
+    delete copy.event_hash;
+    if (e.previous_event_hash !== prev || hash(canonical(copy)) !== stored) {
+      return void vscode.window.showErrorMessage('Hash-chain verification failed at line ' + (i + 1) + '.');
+    }
+    prev = stored;
+  }
+  vscode.window.showInformationMessage('Hash chain valid for ' + lines.length + ' events. A local user can rewrite and re-hash the entire log; externally anchor the final hash for stronger evidence.');
+}
+
+function status() {
+  let where = '';
+  try { where = ' Log: ' + paths().log; } catch (_) { /* no root */ }
+  vscode.window.showInformationMessage('Writing Provenance is ' + (enabled ? 'ENABLED' : 'DISABLED') + '. Logs are local; no raw document text is stored by default.' + where);
+}
+
+async function integrations() {
+  const env = environmentSnapshot();
+  const lines = env.companion_extensions.map((c) => `${c.name}: ${c.installed ? (c.active ? 'active' : 'installed') : 'not installed'}`);
+  const ai = env.ai_extensions_installed.map((x) => x.tool).concat(env.editor_builtin_ai ? [env.editor_builtin_ai] : []);
+  const missing = env.companion_extensions.filter((c) => !c.installed);
+  const msg = 'Companions: ' + lines.join('; ') + '. AI assistants present: ' + (ai.length ? ai.join(', ') : 'none detected') + '.';
+  const pick = await vscode.window.showInformationMessage(msg, ...(missing.length ? ['Show missing companions'] : []));
+  if (pick) await vscode.commands.executeCommand('workbench.extensions.search', missing.map((c) => '@id:' + c.id).join(' '));
+}
+
+function baseline() {
+  recordEnvironment('baseline');
+  vscode.workspace.textDocuments.forEach((d) => { record(d, 'opened_or_baseline'); recordTexAuthorship(d, 'baseline'); });
+}
+
+async function activate(context) {
+  extensionContext = context;
+  enabled = context.workspaceState.get('trackingEnabled', false);
+  context.subscriptions.push(
+    vscode.commands.registerCommand('writingProvenance.initialize', initialize),
+    vscode.commands.registerCommand('writingProvenance.enable', enable),
+    vscode.commands.registerCommand('writingProvenance.disable', disable),
+    vscode.commands.registerCommand('writingProvenance.verifyLog', verify),
+    vscode.commands.registerCommand('writingProvenance.status', status),
+    vscode.commands.registerCommand('writingProvenance.integrations', integrations),
+    vscode.workspace.onDidChangeTextDocument((e) => { onChange(e).catch(() => { /* never break editing */ }); }),
+    vscode.workspace.onDidSaveTextDocument((d) => { record(d, 'document_saved'); recordTexAuthorship(d, 'save'); }),
+    vscode.workspace.onDidOpenTextDocument((d) => { record(d, 'document_opened'); recordTexAuthorship(d, 'open'); }),
+    vscode.workspace.onDidCloseTextDocument((d) => {
+      if (enabled && eligible(d)) {
+        append({ event_type: 'document_closed', evidence_class: 'editor_observed', path: rel(d), ...sourceFields(d), buffer_sha256: hash(d.getText()), is_dirty: d.isDirty, interpretation: 'Close event observed; unsaved content may be lost.' });
+      }
+      lastHashes.delete(d.uri.toString());
+      lastTexSummaries.delete(d.uri.toString());
+    }),
+    vscode.extensions.onDidChange(() => recordEnvironment('extensions_changed')),
+  );
+  if (enabled) baseline();
+}
+
+function deactivate() { enabled = false; }
+
+module.exports = { activate, deactivate };
