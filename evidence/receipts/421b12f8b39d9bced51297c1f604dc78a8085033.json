@@ -1,0 +1,14 @@
+{
+  "commit": "421b12f8b39d9bced51297c1f604dc78a8085033",
+  "commit_message": "Merge pull request #17 from prateekiiest/claude/auto-ai-attribution-1797347749",
+  "parents": [
+    "8479c48af92d0a83c20ca5ffb522f2bb787efa4a",
+    "057b07d2bf238899ca4f0c3327c8fa6b3eb67422"
+  ],
+  "receipt_type": "compact-git-commit-receipt",
+  "recorded_at_utc": "2026-12-15T18:54:46.186080+00:00",
+  "repository": "prateekiiest/research-activity-logger",
+  "schema_version": 1,
+  "tree": "bf8e8b21634b12b803455610d5c2527f8866519f",
+  "workflow_run": "https://github.com/prateekiiest/research-activity-logger/actions/runs/49620621850"
+}
