@@ -126,7 +126,15 @@ jobs:
           fi
 
           git commit -m "Record research evidence receipts"
-          git push origin "HEAD:${GITHUB_REF_NAME}"
+          # Another bot workflow may have pushed to the branch meanwhile: rebase onto it and retry.
+          for attempt in 1 2 3 4 5; do
+            if git push origin "HEAD:${GITHUB_REF_NAME}"; then exit 0; fi
+            echo "Push rejected (attempt $attempt); rebasing onto the latest ${GITHUB_REF_NAME} and retrying."
+            git pull --rebase origin "${GITHUB_REF_NAME}" || { git rebase --abort; echo "::error::Rebase conflict; not retrying."; exit 1; }
+            sleep $((attempt * 5))
+          done
+          echo "::error::Push still rejected after 5 attempts."
+          exit 1
 
   retry-timestamps:
     if: github.event_name == 'schedule'
@@ -167,7 +175,17 @@ jobs:
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add evidence/receipts/ checkpoints/
 
-          if ! git diff --cached --quiet; then
-            git commit -m "Update OpenTimestamps evidence proofs"
-            git push origin "HEAD:${GITHUB_REF_NAME}"
+          if git diff --cached --quiet; then
+            echo "No updated proofs to commit."
+            exit 0
           fi
+          git commit -m "Update OpenTimestamps evidence proofs"
+          # Another bot workflow may have pushed to the branch meanwhile: rebase onto it and retry.
+          for attempt in 1 2 3 4 5; do
+            if git push origin "HEAD:${GITHUB_REF_NAME}"; then exit 0; fi
+            echo "Push rejected (attempt $attempt); rebasing onto the latest ${GITHUB_REF_NAME} and retrying."
+            git pull --rebase origin "${GITHUB_REF_NAME}" || { git rebase --abort; echo "::error::Rebase conflict; not retrying."; exit 1; }
+            sleep $((attempt * 5))
+          done
+          echo "::error::Push still rejected after 5 attempts."
+          exit 1

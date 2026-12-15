@@ -155,4 +155,12 @@ jobs:
             exit 0
           fi
           git commit -m "Add scheduled AI assistance report [skip ci]"
-          git push origin HEAD:main
+          # Another bot workflow may have pushed to the branch meanwhile: rebase onto it and retry.
+          for attempt in 1 2 3 4 5; do
+            if git push origin "HEAD:main"; then exit 0; fi
+            echo "Push rejected (attempt $attempt); rebasing onto the latest main and retrying."
+            git pull --rebase origin "main" || { git rebase --abort; echo "::error::Rebase conflict; not retrying."; exit 1; }
+            sleep $((attempt * 5))
+          done
+          echo "::error::Push still rejected after 5 attempts."
+          exit 1
