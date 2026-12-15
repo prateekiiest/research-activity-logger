@@ -28,6 +28,23 @@ Cold Turkey export digests are integrity references to a researcher-supplied loc
 
 The local macOS event log is JSON Lines. Each event includes schema, observed_at_utc, event_id, event_type, evidence_class, event-specific metadata, previous_event_hash, and event_hash. Raw logs remain local by default.
 
+### VS Code extension events (v0.2)
+
+`vscode-events.jsonl` keeps the v1 hash-chain format (JSON in insertion order, SHA-256 over the event without `event_hash`). Version 0.2 adds:
+
+| Field / event | Meaning |
+|---|---|
+| `changed_ranges[].shape` | `typed`, `small_insert`, `bulk_insert`, `deletion`, `undo_redo` or `no_op` |
+| `changed_ranges[].inserted_line_breaks` | Line breaks in the inserted text |
+| `changed_ranges[].matches_clipboard` | Only with the opt-in clipboard setting, on bulk inserts |
+| `changed_ranges[].declared_authorship` | TeX Authorship kinds opened by markers inside the inserted text |
+| `change_shapes` | Count of shapes in this change event |
+| `document_source` | `overleaf-workshop-remote` for Overleaf Workshop remote documents |
+| `tex_authorship_summary` event | `declared_characters`, `passages`, `ai_tool_labels`, `ai_review_status`, `marker_problems` for a `.tex` buffer (`evidence_class: self_declared`) |
+| `editor_environment_observed` event | `editor_app`, `editor_builtin_ai`, `ai_extensions_installed`, `companion_extensions`, `overleaf_workspace_open` (`evidence_class: environment_observed`) |
+
+`scripts/tex_authorship_audit.py` writes `tex-authorship-audit/v1` JSON: `current` (declared words/characters/shares per kind, passages, AI labels, review status), `before_authorship_removal`, and `timeline`.
+
 ## External timestamp proofs
 
 An .ots file commits to the exact bytes of its corresponding manifest. A proof is meaningful only when the reviewer has both manifest and proof and successfully verifies it. A timestamp request, mere proof-file presence, or pending calendar operation is not proof of a completed Bitcoin timestamp.

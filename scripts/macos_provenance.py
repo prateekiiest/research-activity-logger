@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Background macOS collector for saved research files and Git HEAD changes."""
-import argparse, hashlib, json, os, shutil, subprocess, time, uuid
+import argparse, hashlib, json, os, shutil, subprocess, sys, time, uuid
 import cold_turkey_stats
 from datetime import datetime, timezone
 from pathlib import Path
@@ -19,7 +19,7 @@ def filehash(p):
     return h.hexdigest()
 
 class Collector:
-    def __init__(self,root,interval,hours,cold_turkey_interval):
+    def __init__(self,root,interval,hours,cold_turkey_interval,report_hours=0):
         self.root=Path(root).resolve(); self.store=self.root/".writing-provenance"
         self.snap=self.store/"snapshots"; self.events=self.store/"macos-events.jsonl"
         self.statefile=self.store/"macos-state.json"; self.manifests=self.store/"manifests"
@@ -31,6 +31,8 @@ class Collector:
         self.interval=max(2,interval); self.manifest_interval=max(1,hours)*3600; self.last_manifest=0
         self.started_monotonic=time.monotonic(); self.last_heartbeat=0; self.scan_count=0
         self.cold_turkey_interval=max(60,cold_turkey_interval); self.last_cold_turkey=0
+        self.report_interval=report_hours*3600 if report_hours and report_hours>0 else 0
+        self.next_report=self.started_monotonic+300  # first automatic report about five minutes after start
 
     def append(self,fields):
         prev=ZERO
@@ -121,6 +123,16 @@ class Collector:
             except Exception as exc:
                 self.append({"event_type":"external_timestamp_error","evidence_class":"timestamp_client_error","manifest_sha256":filehash(out),"error_type":type(exc).__name__,"interpretation":"Timestamp request failed; manifest remains local."})
 
+    def report(self):
+        """Regenerate the private evidence report so it is always ready without a manual step."""
+        script=self.root/"scripts"/"analyze_research_evidence.py"
+        if not script.is_file(): return
+        try:
+            r=subprocess.run([sys.executable,str(script),"--output-dir",".writing-provenance/reports"],cwd=str(self.root),capture_output=True,text=True,timeout=600)
+            self.append({"event_type":"report_generated","evidence_class":"collector_self_report","returncode":r.returncode,"interpretation":"Private evidence report regenerated automatically in .writing-provenance/reports/."})
+        except Exception as exc:
+            self.append({"event_type":"report_error","evidence_class":"collector_self_report","error_type":type(exc).__name__,"interpretation":"Automatic report generation failed; collection continues."})
+
     def run(self):
         self.append({"event_type":"collector_started","evidence_class":"launchagent_observed","collector_version":"research-activity-logger/2","interpretation":"Collector process started; this does not independently prove LaunchAgent configuration or continuous operation."})
         print(f"Research provenance running for {self.root}",flush=True)
@@ -138,13 +150,15 @@ class Collector:
                     self.last_cold_turkey=time.monotonic()
                 if elapsed-self.last_manifest>=self.manifest_interval:
                     self.manifest(); self.last_manifest=time.monotonic()
+                if self.report_interval and elapsed>=self.next_report:
+                    self.report(); self.next_report=time.monotonic()+self.report_interval
             except Exception as exc:
                 self.append({"event_type":"collector_error","evidence_class":"collector_self_report","error_type":type(exc).__name__,"interpretation":"Collector caught an exception; details are omitted to avoid recording potentially sensitive paths or content."})
                 time.sleep(max(self.interval,10))
             time.sleep(self.interval)
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument("--root",default=".");p.add_argument("--interval",type=int,default=5);p.add_argument("--manifest-hours",type=int,default=6);p.add_argument("--cold-turkey-interval",type=int,default=900);a=p.parse_args()
-    try:Collector(a.root,a.interval,a.manifest_hours,a.cold_turkey_interval).run()
+    p=argparse.ArgumentParser();p.add_argument("--root",default=".");p.add_argument("--interval",type=int,default=5);p.add_argument("--manifest-hours",type=int,default=6);p.add_argument("--cold-turkey-interval",type=int,default=900);p.add_argument("--report-hours",type=int,default=0,help="regenerate the private evidence report every N hours (0 disables)");a=p.parse_args()
+    try:Collector(a.root,a.interval,a.manifest_hours,a.cold_turkey_interval,a.report_hours).run()
     except KeyboardInterrupt:print("Collector stopped.")
 if __name__=="__main__":main()

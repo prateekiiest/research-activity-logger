@@ -1,0 +1,65 @@
+name: LaTeX & editor integration checks
+
+on:
+  push:
+    paths:
+      - "scripts/tex_authorship_audit.py"
+      - "scripts/analyze_research_evidence.py"
+      - "tests/test_tex_authorship_audit.py"
+      - "tests/test_analyzer_integrations.py"
+      - "vscode-provenance/**"
+      - "templates/**"
+      - "install.sh"
+      - "scripts/*.sh"
+      - "scripts/macos_provenance.py"
+      - "scripts/install_macos_provenance.py"
+      - ".github/workflows/latex-integrations-checks.yml"
+  pull_request:
+    paths:
+      - "scripts/tex_authorship_audit.py"
+      - "scripts/analyze_research_evidence.py"
+      - "tests/test_tex_authorship_audit.py"
+      - "tests/test_analyzer_integrations.py"
+      - "vscode-provenance/**"
+      - "templates/**"
+      - "install.sh"
+      - "scripts/*.sh"
+      - "scripts/macos_provenance.py"
+      - "scripts/install_macos_provenance.py"
+      - ".github/workflows/latex-integrations-checks.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: TeX Authorship auditor tests
+        run: python -m unittest discover -s tests -p "test_tex_authorship_audit.py" -v
+      - name: Evidence analyzer integration tests
+        run: python -m unittest discover -s tests -p "test_analyzer_integrations.py" -v
+      - name: VS Code extension syntax and unit tests
+        working-directory: vscode-provenance
+        run: |
+          node --check extension.js
+          node --check classify.js
+          node --test test/classify.test.js
+      - name: Installer syntax and lint
+        run: |
+          bash -n install.sh scripts/install_into_project.sh scripts/setup_research_provenance.sh
+          shellcheck -S warning install.sh scripts/install_into_project.sh scripts/setup_research_provenance.sh
+          python scripts/macos_provenance.py --help | grep -q -- --report-hours
+          python scripts/install_macos_provenance.py --help | grep -q -- --status
+      - name: Validate templates
+        run: |
+          python -m json.tool templates/vscode-extensions.json >/dev/null
+          python -c "import yaml,sys; yaml.safe_load(open('templates/research-project-provenance.yml'))" 2>/dev/null || pip install pyyaml >/dev/null && python -c "import yaml; yaml.safe_load(open('templates/research-project-provenance.yml'))"

@@ -13,6 +13,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -24,6 +26,7 @@ jobs:
           python -m py_compile scripts/export_public_evidence.py
           python -m py_compile scripts/analyze_research_evidence.py
           python -m py_compile scripts/verify_reviewer_package.py
+          if [ -f scripts/tex_authorship_audit.py ]; then python -m py_compile scripts/tex_authorship_audit.py; fi
       - name: Check command-line interfaces
         run: |
           python scripts/macos_provenance.py --help
@@ -32,6 +35,17 @@ jobs:
           python scripts/export_public_evidence.py --help
           python scripts/analyze_research_evidence.py --help
           python scripts/verify_reviewer_package.py --help
+      - name: Summarize LaTeX authorship declarations (TeX Authorship markers)
+        if: hashFiles('scripts/tex_authorship_audit.py') != ''
+        run: |
+          python scripts/tex_authorship_audit.py --root . --json tex-authorship/tex-authorship-audit.json --markdown tex-authorship/tex-authorship-audit.md
+          cat tex-authorship/tex-authorship-audit.md >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload LaTeX authorship summary
+        if: hashFiles('scripts/tex_authorship_audit.py') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: tex-authorship-audit
+          path: tex-authorship/
       - name: Ensure private local provenance data is not tracked
         shell: bash
         run: |
