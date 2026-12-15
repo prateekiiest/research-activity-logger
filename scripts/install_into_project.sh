@@ -12,7 +12,7 @@ if [[ ! -e "$TARGET/.git" ]]; then
   exit 2
 fi
 mkdir -p "$TARGET/scripts" "$TARGET/.github/workflows" "$TARGET/docs/provenance" "$TARGET/schemas"
-for name in macos_provenance.py cold_turkey_stats.py install_macos_provenance.py verify_macos_provenance.py export_public_evidence.py analyze_research_evidence.py verify_reviewer_package.py tex_authorship_audit.py; do
+for name in macos_provenance.py cold_turkey_stats.py install_macos_provenance.py verify_macos_provenance.py export_public_evidence.py analyze_research_evidence.py verify_reviewer_package.py tex_authorship_audit.py text_fingerprint.py ai_attribution.py install_claude_code_hook.py; do
   cp "$SOURCE/$name" "$TARGET/scripts/$name"
 done
 cp "$TOOL_ROOT/docs/reviewer-guide.md" "$TARGET/docs/provenance/REVIEWER_GUIDE.md"
@@ -37,14 +37,29 @@ touch "$TARGET/.gitignore"
 if ! grep -qxF '.writing-provenance/' "$TARGET/.gitignore"; then
   printf '\n# Private local research provenance (never commit raw logs or snapshots)\n.writing-provenance/\n' >> "$TARGET/.gitignore"
 fi
+add_ignores() {
+  local header="$1"; shift
+  local missing=()
+  for pattern in "$@"; do grep -qxF "$pattern" "$TARGET/.gitignore" || missing+=("$pattern"); done
+  if (( ${#missing[@]} )); then
+    printf '\n# %s\n' "$header" >> "$TARGET/.gitignore"
+    printf '%s\n' "${missing[@]}" >> "$TARGET/.gitignore"
+  fi
+}
+add_ignores "Python bytecode" "__pycache__/" "*.py[cod]"
+add_ignores "LaTeX build output" "*.aux" "*.bbl" "*.bcf" "*.blg" "*.fdb_latexmk" "*.fls" "*.lof" "*.lot" "*.out" "*.run.xml" "*.synctex.gz" "*.toc" "*.xdv"
 if [[ ! -e "$TARGET/.cursor/hooks.json" ]]; then
   mkdir -p "$TARGET/.cursor/hooks"
   cp "$TOOL_ROOT/.cursor/hooks.json" "$TARGET/.cursor/hooks.json"
   cp "$TOOL_ROOT/.cursor/hooks/record_provenance.py" "$TARGET/.cursor/hooks/record_provenance.py"
   python3 "$TARGET/.cursor/hooks/record_provenance.py" --enable
+elif [[ -f "$TARGET/.cursor/hooks/record_provenance.py" ]]; then
+  cp "$TOOL_ROOT/.cursor/hooks/record_provenance.py" "$TARGET/.cursor/hooks/record_provenance.py"
+  echo "Updated the Cursor hook recorder (.cursor/hooks.json left unchanged)."
 else
   echo "Existing .cursor/hooks.json found; not overwriting it. Merge the research-provenance hook entries manually."
 fi
+python3 "$TARGET/scripts/install_claude_code_hook.py" --root "$TARGET" --hook-source "$TOOL_ROOT/integrations/claude-code/record_ai_edit.py"
 python3 "$TARGET/scripts/install_macos_provenance.py" --root "$TARGET"
 echo "Installed collector for: $TARGET"
 echo "The scripts, reviewer guide, schema, workflow and .gitignore change are in the target working tree; review and commit them."

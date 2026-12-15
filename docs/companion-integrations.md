@@ -7,7 +7,7 @@ report.
 
 | Companion | Extension ID | What it adds | Where its data lives |
 |---|---|---|---|
-| [TeX Authorship](https://github.com/odv-hu/tex-authorship) | `odv-hu.tex-authorship` | Writer-declared AI / co-author / reference passages inside `.tex` files | In the `.tex` source as comment markers (travels with Git) |
+| [TeX Authorship](https://github.com/odv-hu/tex-authorship) (optional, `--with-tex-authorship`) | `odv-hu.tex-authorship` | Writer-declared AI / co-author / reference passages inside `.tex` files | In the `.tex` source as comment markers (travels with Git) |
 | [Overleaf Workshop](https://github.com/overleaf-workshop/Overleaf-Workshop) | `iamhyc.overleaf-workshop` | Edit Overleaf projects inside VS Code so they are observed live | Overleaf (remote mode) or a local folder (Local Replica) |
 | [inlinr](https://github.com/inlinrhq/inlinr-vscode) | `inlinr.inlinr-vscode` | Coding/writing time and AI-tool attribution dashboard | inlinr.com (cloud) |
 
@@ -35,9 +35,11 @@ The one-stop installer sets up all of this:
 bash <(curl -fsSL https://raw.githubusercontent.com/prateekiiest/research-activity-logger/main/install.sh) ~/work/my-paper
 ```
 
-It installs TeX Authorship and Overleaf Workshop in VS Code. inlinr is
-installed only with `--with-inlinr`, because it uploads activity heartbeats
-to inlinr.com. The installer also copies `scripts/tex_authorship_audit.py` into
+It installs Overleaf Workshop in VS Code and registers the Claude Code hook.
+TeX Authorship is installed only with `--with-tex-authorship`, because it
+writes markers into your LaTeX; automatic attribution (below) needs no
+markers. inlinr is installed only with `--with-inlinr`, because it uploads
+activity heartbeats to inlinr.com. The installer also copies `scripts/tex_authorship_audit.py` into
 the project, adds `.vscode/extensions.json` recommending the companions (only if
 the project has none), and records your consent so that recording starts in
 VS Code without any further step.
@@ -47,7 +49,40 @@ click it to generate and open the evidence report. Run **Writing Provenance:
 Show Companion Integrations** to see which companions and AI assistants are
 present.
 
-## TeX Authorship: declared authorship
+## Automatic AI attribution (no markers)
+
+Nothing is written into your documents. AI text is recognized as it enters:
+
+| Source | How it is recognized | Confidence |
+|---|---|---|
+| Claude Code | `PostToolUse` hook on Edit / Write / MultiEdit / NotebookEdit, registered in `.claude/settings.json` (merged, never overwritten) | Exact |
+| Cursor | Existing Cursor `afterFileEdit` / `afterTabFileEdit` hooks | Exact |
+| AI chat paste | The pasted text equals the clipboard, and the clipboard's source is an AI chat site or app. On macOS the extension reads the source URL that Chromium-based browsers attach (`org.chromium.source-url`) and the `org.nspasteboard.source` app id some apps publish. Only the host or app is kept. | High |
+| Inline completion | A block (2+ lines or 80+ characters) inserted at the cursor, not a paste, replacing at most 2 characters, while an AI assistant is active | Likely |
+| External paste, unknown source | A paste from outside the open project documents with no source information (for example Safari, Firefox, PDFs, native apps) | Reported separately; not counted as AI |
+| Internal move | A paste whose text already existed in the open documents (cut and paste of your own text) | Ignored |
+
+For attributed inserts the log keeps SHA-256 prefixes of each 8-word window
+of the text, not the text. The report fingerprints the current `.tex` files
+the same way. A word counts as AI-matched when it lies in a window recorded
+from an AI source. Its *Automatic AI attribution* section shows matched words
+per source and tool, and the verdict begins with *AI-ASSISTED TEXT RECORDED*
+when anything matches.
+
+Run it alone with `python3 scripts/ai_attribution.py` (add `--ext .md` for
+Markdown). Turn the editor part off with the setting
+`writingProvenance.autoAttributeAI`.
+
+**Limits.** Text that reaches the files any other way is not attributed. That
+includes AI text retyped by hand, pasted in another editor, written on another
+machine, or pasted from an app that does not publish its source. Reworded AI
+text stops matching, so the share measures near-verbatim AI text, not ideas.
+Inline-completion detection is a heuristic: snippets inserted while an AI
+assistant is active can be counted. Copy buttons in some chat apps may not
+attach a source URL; those pastes then appear as *external paste, source
+unknown*.
+
+## TeX Authorship: declared authorship (optional)
 
 Paste with **Paste as AI: Claude** (or *Mark Selection as…*) and TeX Authorship
 wraps the passage in markers:

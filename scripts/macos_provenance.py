@@ -56,6 +56,7 @@ class Collector:
             for name in names:
                 p=Path(dp)/name
                 if p.suffix.lower() not in EXTS and name not in {"Makefile","Dockerfile","requirements.txt","environment.yml"}:continue
+                if p.suffix.lower() in {".pdf",".log"} and p.with_suffix(".tex").exists():continue  # LaTeX build output; the .tex source is recorded
                 try:
                     if p.is_symlink() or p.stat().st_size>MAX_BYTES:continue
                     rel=p.relative_to(self.root).as_posix(); data=p.read_bytes()

@@ -10,6 +10,10 @@ try:
     import tex_authorship_audit
 except ImportError:  # older installs without the LaTeX auditor
     tex_authorship_audit=None
+try:
+    import ai_attribution
+except ImportError:  # older installs without automatic attribution
+    ai_attribution=None
 
 ROOT=Path(__file__).resolve().parents[1]
 STORE=ROOT/".writing-provenance"
@@ -18,6 +22,7 @@ LOGS={
  "macOS filesystem collector":(STORE/"macos-events.jsonl","sorted"),
  "Cursor hooks":(STORE/"cursor-events.jsonl","sorted"),
  "VS Code extension":(STORE/"vscode-events.jsonl","insertion"),
+ "Claude Code hooks":(STORE/"claude-code-events.jsonl","sorted"),
 }
 
 EXTENSION_ID="prateekiiest.batchcoresets-writing-provenance"
@@ -109,9 +114,19 @@ def summarize(timeline_limit=20):
     invalid=[n for n,x in logs.items() if x["present"] and not x["valid"]]
     cursor_ai=sum(v for k,v in cursor_types.items() if any(t in k.lower() for t in ("prompt","agent","tab","generation","response")))
     if invalid or not present: verdict="INCONCLUSIVE — provenance logs are missing or failed integrity checks"
-    elif cursor_ai: verdict="AI-TOOL ACTIVITY OBSERVED — Cursor hook events were recorded"
-    elif logs["Cursor hooks"]["present"]: verdict="NO CURSOR AI EVENTS OBSERVED IN THIS LOG — this is not evidence that AI was never used"
-    else: verdict="INCONCLUSIVE — no Cursor hook log is available; absence of a log cannot establish non-use"
+    claude_edits=logs["Claude Code hooks"]["events"] if logs["Claude Code hooks"]["valid"] else 0
+    attribution=None
+    if ai_attribution is not None:
+        try: attribution=ai_attribution.build(ROOT,{n:x["records"] for n,x in logs.items()})
+        except Exception as exc: attribution={"error":f"{type(exc).__name__}: {exc}"}
+    attributed_inserts=sum(v for k,v in (attribution or {}).get("recorded_inserts_by_source",{}).items() if k!="external_paste_unknown")
+    if invalid or not present: verdict="INCONCLUSIVE — provenance logs are missing or failed integrity checks"
+    elif cursor_ai or claude_edits or attributed_inserts:
+        seen=[x for x,c in (("Cursor",cursor_ai),("Claude Code",claude_edits),("VS Code automatic attribution",attributed_inserts)) if c]
+        verdict="AI-TOOL ACTIVITY OBSERVED — recorded by "+", ".join(seen)
+    elif logs["Cursor hooks"]["present"] or logs["Claude Code hooks"]["present"] or logs["VS Code extension"]["present"]:
+        verdict="NO AI ACTIVITY OBSERVED IN THE INSTRUMENTED LOGS — this is not evidence that AI was never used"
+    else: verdict="INCONCLUSIVE — no editor or AI-tool log is available; absence of a log cannot establish non-use"
     latex=latex_declarations(timeline_limit)
     declared=None
     if latex and not latex.get("error"):
@@ -120,11 +135,17 @@ def summarize(timeline_limit=20):
         if src["passages"].get("ai",0):
             share=src["declared_word_share"].get("ai")
             declared=f"AI-ASSISTED TEXT DECLARED — {src['passages']['ai']} TeX Authorship AI passage(s), about {share*100:.1f}% of source words"+(" (before markers were removed for submission)" if src is not cur else "")
-    if declared: verdict=declared+"; process logs: "+verdict
+    recorded=None
+    cd=(attribution or {}).get("current_documents") or {}
+    if cd.get("ai_matched_words"):
+        recorded=f"AI-ASSISTED TEXT RECORDED — about {cd['ai_matched_share']*100:.1f}% of current LaTeX words match text recorded entering from AI tools"
+    prefix=[x for x in (recorded,declared) if x]
+    if prefix: verdict="; ".join(prefix)+"; process logs: "+verdict
     gaps=[
       "Offline ideation and thoughts are not observable.",
       "Browser literature searches, external chat tools, terminal commands, and other devices are not comprehensively monitored.",
-      "Cursor events are visible only when hooks are installed, enabled, and functioning.",
+      "Cursor and Claude Code events are visible only when their hooks are installed, enabled, and functioning.",
+      "Automatic attribution sees text entering through instrumented channels only: AI text retyped by hand, pasted in other editors or on other machines, or reworded is not matched. Paste sources are known only when the copying app publishes them (Chromium-based browsers do; many apps do not).",
       "Editor hashes and file snapshots do not identify the person or tool that produced text.",
       "Polling can miss edits that occur and revert between scans; Overleaf changes appear only after local synchronization.",
       "A local user can stop or rewrite logs. Hash chains detect inconsistency, not a determined administrator.",
@@ -139,6 +160,7 @@ def summarize(timeline_limit=20):
       "activity":{"total_observed_events":sum(x["events"] for x in logs.values()),"event_types":dict(sorted(types.items())),"evidence_classes":dict(sorted(classes.items())),"file_extensions_observed":dict(sorted(exts.items())),"first_observed_utc":min(times) if times else None,"last_observed_utc":max(times) if times else None},
       "editor_signals":editor_signals([e for n,x in logs.items() if n.startswith("VS Code") for e in x["records"]]),
       "latex_authorship_declarations":latex,
+      "automatic_ai_attribution":attribution,
       "ai_tool_observations":{"cursor_event_types":dict(sorted(cursor_types.items())),"cursor_model_labels":dict(sorted(models.items())),"cursor_ai_related_event_count":cursor_ai,"interpretation":"A Cursor hook event shows that Cursor emitted that event. It does not quantify AI-generated text. No matching event means only that none appears in the available Cursor log."},
       "coverage_gaps":gaps,
       "scope":"Metadata-only audit. No document contents, prompts, responses, snapshots, absolute paths, or usernames are included."
@@ -194,19 +216,24 @@ def render(s,ai_text=None,model=None):
           +(("; built-in AI "+env["editor_builtin_ai"]) if env.get("editor_builtin_ai") else "")
           +"; companions "+json.dumps(env.get("companions"),sort_keys=True)]
     if es: lines += ["",es.get("interpretation","")]
-    lines += ["","## 5. LaTeX authorship declarations (TeX Authorship)",""]
+    lines += ["","## 5. Automatic AI attribution (no markers in the documents)",""]
+    at=s.get("automatic_ai_attribution")
+    if not at: lines.append("Automatic attribution (scripts/ai_attribution.py) is not installed in this project.")
+    elif at.get("error"): lines.append("Automatic attribution failed: "+at["error"])
+    else: lines.append(ai_attribution.render_markdown(at))
+    lines += ["","## 6. LaTeX authorship declarations (TeX Authorship, optional)",""]
     lx=s.get("latex_authorship_declarations")
     if not lx: lines.append("The LaTeX auditor (scripts/tex_authorship_audit.py) is not installed in this project.")
     elif lx.get("error"): lines.append("LaTeX audit failed: "+lx["error"])
     else: lines.append(tex_authorship_audit.render_markdown(lx).split("\n",2)[2].rstrip())
-    lines += ["","## 6. Coverage limitations",""]
+    lines += ["","## 7. Coverage limitations",""]
     lines.extend("- "+x for x in s["coverage_gaps"])
-    lines += ["","## 7. Verdict and interpretation","", "**"+s["verdict"]+"**","",
+    lines += ["","## 8. Verdict and interpretation","", "**"+s["verdict"]+"**","",
       "The conclusion is limited to the instrumented logs available at audit time. A valid hash chain supports internal consistency; it does not prove completeness, immutability, or authorship.",
-      "","## 8. Reproducibility","",
+      "","## 9. Reproducibility","",
       "Run python3 scripts/analyze_research_evidence.py. The machine-readable summary is public-evidence/research-evidence-audit.json. Keep raw logs and snapshots private; inspect generated files before publishing."]
     if ai_text:
-        lines += ["","## 9. Independent AI reviewer assessment","","Reviewer model: "+str(model),"",
+        lines += ["","## 10. Independent AI reviewer assessment","","Reviewer model: "+str(model),"",
           "> The optional reviewer receives aggregate event counts and integrity metadata only. It does not receive raw logs, paths, prompts, responses, document contents, or snapshots.","",ai_text]
     return "\n".join(lines)+"\n"
 

@@ -57,14 +57,14 @@ The installer shows what it will do and asks once. After that, everything runs o
 | Hash-chained manifests every 6 hours, with OpenTimestamps proofs | Collector; the installer installs the OpenTimestamps client if it can |
 | Evidence report | Rebuilt every 6 hours in `.writing-provenance/reports/`; also one click on **● Provenance** in the VS Code status bar |
 | VS Code edit metadata, edit shapes, installed AI assistants | Writing Provenance extension; starts recording automatically for this project |
-| Declared AI / co-author / reference passages in LaTeX | [TeX Authorship](https://github.com/odv-hu/tex-authorship), installed for you; use *Paste as… → AI* |
+| **Which text came from AI, with no markers in your files** | Automatic: Claude Code and Cursor hooks record AI file edits; the extension attributes pastes from AI chat sites and likely inline completions. The report shows the share of current LaTeX words that match recorded AI text |
 | Overleaf projects | [Overleaf Workshop](https://github.com/overleaf-workshop/Overleaf-Workshop), installed for you; *Open Project Locally* into the project folder |
-| Cursor agent and Tab events | Cursor hooks, enabled for the project |
+| Cursor agent and Tab events, Claude Code edits | Cursor hooks and a Claude Code `PostToolUse` hook, registered for the project |
 | GitHub checks and LaTeX authorship summary on every push | `.github/workflows/research-provenance.yml`, added to the project |
 
 What you need: macOS, Git and Python 3 (the Xcode command line tools). For the VS Code parts, you also need VS Code and Node.js, which is used once to package the extension; with Homebrew the installer installs Node.js itself. The installer finds VS Code even when the `code` command is not on your PATH. If the folder is not a Git repository yet, it runs `git init`.
 
-Options: `--yes` (do not ask), `--with-inlinr` (also install [inlinr](https://github.com/inlinrhq/inlinr-vscode), which uploads activity heartbeats to inlinr.com), `--no-open`.
+Options: `--yes` (do not ask), `--with-tex-authorship` (also install [TeX Authorship](https://github.com/odv-hu/tex-authorship) for manual AI markers written as LaTeX comments), `--with-inlinr` (also install [inlinr](https://github.com/inlinrhq/inlinr-vscode), which uploads activity heartbeats to inlinr.com), `--no-open`.
 
 Two more commands, for checking and stopping:
 
@@ -189,7 +189,17 @@ There are three ways to bring Overleaf work into the record:
 
 Edits made in the Overleaf web editor itself are visible only after one of these syncs.
 
-### LaTeX authorship declarations (TeX Authorship)
+### Automatic AI attribution (no markers)
+
+AI text is attributed as it enters the project, without changing your files:
+
+- **Claude Code** edits (Edit/Write tools) are recorded by a project `PostToolUse` hook. **Cursor** Agent and Tab edits are recorded by the Cursor hooks. These are exact.
+- **Pastes** are compared with the clipboard in memory. On macOS, when the copied content carries its source (Chromium-based browsers such as Chrome, Edge, Brave and Arc attach the page URL), pastes from AI chat sites such as chatgpt.com, claude.ai or gemini.google.com are attributed to that tool. Moving your own text around is recognized and ignored. Pastes with no known source are reported separately and not counted as AI.
+- **Inline completions**: a block inserted at the cursor while an AI assistant (Copilot, Codeium, Cursor…) is active, and not a paste, counts as a likely AI completion.
+
+Only hashed 8-word fingerprints of attributed text are logged, never the text. The report's *Automatic AI attribution* section then states how much of the current LaTeX still matches recorded AI text, per source and tool. Reworded text stops matching, so the share measures AI text that is still near-verbatim. See the [companion guide](docs/companion-integrations.md#automatic-ai-attribution-no-markers).
+
+### LaTeX authorship declarations (TeX Authorship, optional)
 
 With [TeX Authorship](https://github.com/odv-hu/tex-authorship), you mark pasted AI, co-author and reference text with comment markers such as `%[&AI: Claude]`. The VS Code extension logs declaration counts on save. `scripts/tex_authorship_audit.py` reports declared word shares, a per-commit timeline and the state just before a “Removed Authorship” cleanup commit. The evidence report includes all of this in its *LaTeX authorship declarations* section. Markers are self-declarations; unmarked text cannot be classified.
 

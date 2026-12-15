@@ -2,7 +2,7 @@
   "name": "batchcoresets-writing-provenance",
   "displayName": "Writing Provenance (Local, Opt-in)",
   "description": "Privacy-first local editor provenance with explicit opt-in. Integrates with TeX Authorship, Overleaf Workshop and inlinr.",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "publisher": "prateekiiest",
   "repository": {
     "type": "git",
@@ -101,12 +101,17 @@
         "writingProvenance.matchClipboardOnBulkInsert": {
           "type": "boolean",
           "default": false,
-          "description": "For multi-line or long inserts, compare the inserted text with the clipboard in memory and record only whether they matched (likely paste). Clipboard text is never stored. Off by default."
+          "description": "Deprecated: superseded by autoAttributeAI. Records only whether a bulk insert matched the clipboard."
         },
         "writingProvenance.pythonPath": {
           "type": "string",
           "default": "python3",
           "description": "Python interpreter used to generate the evidence report."
+        },
+        "writingProvenance.autoAttributeAI": {
+          "type": "boolean",
+          "default": true,
+          "description": "Automatically attribute inserted text: pastes from AI chat sites (via the clipboard's source URL on macOS), likely inline AI completions, and external pastes. The clipboard is compared in memory only; for attributed inserts only hashed 8-word fingerprints (not text) are logged. Nothing is written into your documents."
         }
       }
     }

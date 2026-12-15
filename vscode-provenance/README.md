@@ -28,6 +28,7 @@ When project hooks are installed and enabled, supported Cursor events may includ
 - **Clipboard match (opt-in, off by default).** With `writingProvenance.matchClipboardOnBulkInsert`, bulk inserts are compared to the clipboard in memory and only `matches_clipboard: true/false` is logged.
 - **TeX Authorship declarations.** For `.tex` files, counts of passages marked with [TeX Authorship](https://github.com/odv-hu/tex-authorship) (`%[&AI: …]`, `%[@…]`, `%[*…]`), AI tool labels and review status are logged on open and save (`recordTexAuthorship`, on by default). Inserts that contain markers are flagged `declared_authorship`.
 - **Overleaf Workshop.** Documents opened through [Overleaf Workshop](https://github.com/overleaf-workshop/Overleaf-Workshop) in remote mode (`overleaf-workshop://`) are tracked (`trackOverleafWorkshop`, on by default). Without a local workspace folder, logs go to `writingProvenance.evidenceRoot` or to the extension's private storage; *Show Status* prints the path.
+- **Automatic AI attribution (v0.3).** Pastes from AI chat sites and apps, likely inline completions, and external pastes of unknown source are labelled with `attribution` (and `ai_tool` / `source_host`), plus `text_shingles` fingerprints. See the [companion guide](https://github.com/prateekiiest/research-activity-logger/blob/main/docs/companion-integrations.md#automatic-ai-attribution-no-markers).
 - **Editor environment.** Installed AI-assistant extensions and companion extensions (TeX Authorship, Overleaf Workshop, inlinr) are recorded when they change. Presence is not use.
 
 Run **Writing Provenance: Show Companion Integrations** to check what is installed. See the [companion guide](https://github.com/prateekiiest/research-activity-logger/blob/main/docs/companion-integrations.md).
@@ -46,7 +47,8 @@ A VS Code-only extension cannot universally detect every AI provider, browser ch
 
 ## Privacy defaults
 
-- No telemetry, network calls, automatic uploads, keylogging, clipboard capture, or screenshots. The optional clipboard match compares in memory and stores only a true/false flag.
+- No telemetry, network calls, automatic uploads, keylogging, clipboard capture, or screenshots.
+- Automatic AI attribution (`autoAttributeAI`, on by default) compares inserts of 20+ characters with the clipboard in memory. On macOS it asks the pasteboard for the copied content's source URL or app (via `osascript`) and keeps only the host or app id. For attributed inserts it logs hashed 8-word fingerprints (16-hex SHA-256 prefixes), never the text. Nothing is written into your documents.
 - No raw document text, prompts, or responses are stored by default.
 - Full VS Code buffer snapshots are off by default; enabling them stores confidential text locally.
 - Logs live under `.writing-provenance/`, which should remain private and ignored by Git.

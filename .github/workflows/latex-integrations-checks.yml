@@ -4,6 +4,12 @@ on:
   push:
     paths:
       - "scripts/tex_authorship_audit.py"
+      - "scripts/text_fingerprint.py"
+      - "scripts/ai_attribution.py"
+      - "scripts/install_claude_code_hook.py"
+      - "integrations/**"
+      - ".cursor/hooks/**"
+      - "tests/test_ai_attribution.py"
       - "scripts/analyze_research_evidence.py"
       - "tests/test_tex_authorship_audit.py"
       - "tests/test_analyzer_integrations.py"
@@ -17,6 +23,12 @@ on:
   pull_request:
     paths:
       - "scripts/tex_authorship_audit.py"
+      - "scripts/text_fingerprint.py"
+      - "scripts/ai_attribution.py"
+      - "scripts/install_claude_code_hook.py"
+      - "integrations/**"
+      - ".cursor/hooks/**"
+      - "tests/test_ai_attribution.py"
       - "scripts/analyze_research_evidence.py"
       - "tests/test_tex_authorship_audit.py"
       - "tests/test_analyzer_integrations.py"
@@ -45,6 +57,8 @@ jobs:
           node-version: "20"
       - name: TeX Authorship auditor tests
         run: python -m unittest discover -s tests -p "test_tex_authorship_audit.py" -v
+      - name: Automatic AI attribution tests (fingerprint parity, Claude Code hook, report)
+        run: python -m unittest discover -s tests -p "test_ai_attribution.py" -v
       - name: Evidence analyzer integration tests
         run: python -m unittest discover -s tests -p "test_analyzer_integrations.py" -v
       - name: VS Code extension syntax and unit tests
