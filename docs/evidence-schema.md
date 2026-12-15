@@ -43,6 +43,12 @@ The local macOS event log is JSON Lines. Each event includes schema, observed_at
 | `tex_authorship_summary` event | `declared_characters`, `passages`, `ai_tool_labels`, `ai_review_status`, `marker_problems` for a `.tex` buffer (`evidence_class: self_declared`) |
 | `editor_environment_observed` event | `editor_app`, `editor_builtin_ai`, `ai_extensions_installed`, `companion_extensions`, `overleaf_workspace_open` (`evidence_class: environment_observed`) |
 
+Version 0.3 adds, on attributed `changed_ranges`: `attribution` (`ai_chat_paste`, `ai_completion_likely`, `external_paste_unknown`, `web_paste`, `internal_move`), `ai_tool`, `source_host` and `text_shingles` (unique 16-hex SHA-256 prefixes of normalized 8-word windows; see `scripts/text_fingerprint.py`).
+
+`claude-code-events.jsonl` (schema `claude-code-provenance/v1`, sorted-key hash chain like the macOS log) holds `claude_code_file_edit` events: `tool_name`, `path`, `session_id`, `new_text_sha256`, `new_character_count`, `new_text_shingles`. Cursor `afterFileEdit` / `afterTabFileEdit` edit summaries gain `new_text_shingles`.
+
+`scripts/ai_attribution.py` produces `ai-attribution/v1`: `recorded_inserts_by_source`, `ai_tools_by_source` and `current_documents` (`total_words`, `ai_matched_words`, `ai_matched_share`, `matched_words_by_source`). The analyzer embeds it as `automatic_ai_attribution`.
+
 `scripts/tex_authorship_audit.py` writes `tex-authorship-audit/v1` JSON: `current` (declared words/characters/shares per kind, passages, AI labels, review status), `before_authorship_removal`, and `timeline`.
 
 ## External timestamp proofs

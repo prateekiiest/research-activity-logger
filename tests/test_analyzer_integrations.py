@@ -65,7 +65,7 @@ class AnalyzerIntegrationTest(unittest.TestCase):
             self.assertEqual(sig["document_sources"], {"overleaf-workshop-remote": 1})
             self.assertEqual(sig["latest_environment"]["companions"]["inlinr"], "installed")
             report = (root / "public-evidence" / "research-evidence-report.md").read_text()
-            self.assertIn("## 5. LaTeX authorship declarations", report)
+            self.assertIn("LaTeX authorship declarations", report)
             self.assertNotIn("AI text here", report + json.dumps(audit))
 
 

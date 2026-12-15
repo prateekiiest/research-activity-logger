@@ -1,4 +1,5 @@
 'use strict';
+const crypto = require('crypto');
 // Pure helpers for the Writing Provenance extension. No `vscode` import, so
 // they can be unit-tested with plain Node (see test/classify.test.js).
 
@@ -161,6 +162,111 @@ function texAuthorshipSummary(text) {
   };
 }
 
+// ---------------------------------------------------------------------------
+// Automatic AI attribution (no markers in the document)
+// ---------------------------------------------------------------------------
+
+/** Words per fingerprint window; must equal scripts/text_fingerprint.py. */
+const SHINGLE_K = 8;
+const SHINGLE_MIN_WORDS = 4;
+
+/** Tokenize exactly like scripts/text_fingerprint.py `words`. */
+function words(text) {
+  const out = [];
+  for (const raw of text.split(/\r\n|\r|\n/)) {
+    const line = stripComment(raw).replace(KEY_ARG_RE, ' ').replace(/\\[A-Za-z@]+\*?/g, ' ').normalize('NFKC').toLowerCase();
+    for (const t of line.split(/[^\p{L}\p{N}]+/u)) if (t) out.push(t);
+  }
+  return out;
+}
+
+function shingleHash(ws) {
+  return crypto.createHash('sha256').update(ws.join(' '), 'utf8').digest('hex').slice(0, 16);
+}
+
+/** Unique sorted 16-hex SHA-256 prefixes of 8-word windows; the text itself is never kept. */
+function shingles(text) {
+  const ws = words(text);
+  if (ws.length < SHINGLE_MIN_WORDS) return [];
+  if (ws.length < SHINGLE_K) return [shingleHash(ws)];
+  const set = new Set();
+  for (let i = 0; i + SHINGLE_K <= ws.length; i++) set.add(shingleHash(ws.slice(i, i + SHINGLE_K)));
+  return [...set].sort();
+}
+
+/** Share (0..1) of the inserted text's shingles already present in `known` (a Set). */
+function overlapShare(insertShingles, known) {
+  if (!insertShingles.length) return 0;
+  let hit = 0;
+  for (const h of insertShingles) if (known.has(h)) hit++;
+  return hit / insertShingles.length;
+}
+
+/** AI chat sites, by host. Only the host is ever recorded, never the full URL. */
+const AI_HOSTS = {
+  'chatgpt.com': 'ChatGPT', 'chat.openai.com': 'ChatGPT',
+  'claude.ai': 'Claude',
+  'gemini.google.com': 'Gemini', 'aistudio.google.com': 'Gemini (AI Studio)', 'notebooklm.google.com': 'NotebookLM',
+  'copilot.microsoft.com': 'Microsoft Copilot',
+  'perplexity.ai': 'Perplexity', 'www.perplexity.ai': 'Perplexity',
+  'chat.mistral.ai': 'Mistral Le Chat',
+  'chat.deepseek.com': 'DeepSeek',
+  'grok.com': 'Grok',
+  'poe.com': 'Poe',
+  'you.com': 'You.com',
+  'kimi.com': 'Kimi', 'www.kimi.com': 'Kimi',
+  'chat.qwen.ai': 'Qwen',
+  'huggingface.co/chat': 'HuggingChat',
+};
+
+/** Desktop AI apps, by the bundle id some apps publish as the pasteboard source. */
+const AI_APP_BUNDLES = {
+  'com.openai.chat': 'ChatGPT', 'com.anthropic.claudefordesktop': 'Claude', 'com.google.GeminiMacOS': 'Gemini',
+  'ai.perplexity.mac': 'Perplexity',
+};
+
+/** Map a clipboard source (URL and/or app bundle id) to {host, tool}. */
+function aiSourceOf(sourceUrl, sourceBundle) {
+  if (sourceBundle && AI_APP_BUNDLES[sourceBundle]) return { host: null, app: sourceBundle, tool: AI_APP_BUNDLES[sourceBundle] };
+  if (!sourceUrl) return null;
+  let u;
+  try { u = new URL(sourceUrl); } catch (_) { return null; }
+  const host = u.hostname.toLowerCase();
+  const withPath = host + '/' + (u.pathname.split('/')[1] || '');
+  const tool = AI_HOSTS[withPath] || AI_HOSTS[host] || AI_HOSTS[host.replace(/^www\./, '')];
+  return { host, app: sourceBundle || null, tool: tool || null };
+}
+
+/**
+ * Decide how an insert entered the document.
+ * @param {object} p
+ * @param {string} p.text            inserted text
+ * @param {number} p.rangeLength     characters replaced
+ * @param {boolean} p.isUndoRedo
+ * @param {boolean} p.matchesClipboard
+ * @param {number} p.internalOverlap  0..1 share of the insert already present in open documents before the change
+ * @param {{host:string|null, app:string|null, tool:string|null}|null} p.source  clipboard source, when known
+ * @param {string[]} p.activeAiTools AI assistants active in the editor
+ * @returns {{attribution: string, ai_tool?: string, source_host?: string, fingerprint: boolean}|null}
+ */
+function attributeInsert(p) {
+  if (p.isUndoRedo || words(p.text).length < SHINGLE_MIN_WORDS) return null;
+  if (p.matchesClipboard) {
+    if (p.internalOverlap >= 0.6) return { attribution: 'internal_move', fingerprint: false };
+    if (p.source && p.source.tool) return { attribution: 'ai_chat_paste', ai_tool: p.source.tool, ...(p.source.host ? { source_host: p.source.host } : {}), fingerprint: true };
+    if (p.source && p.source.host) return { attribution: 'web_paste', source_host: p.source.host, fingerprint: false };
+    return { attribution: 'external_paste_unknown', fingerprint: true };
+  }
+  const lines = countLineBreaks(p.text);
+  const bulk = lines >= BULK_MIN_LINES || p.text.length >= BULK_MIN_CHARS;
+  // Inline AI completions insert a block at the cursor, replacing little or nothing.
+  // Formatters and reloads-from-disk replace large ranges and are excluded.
+  if (bulk && p.rangeLength <= 2 && p.activeAiTools.length) {
+    return { attribution: 'ai_completion_likely', ai_tool: p.activeAiTools.join('+'), fingerprint: true };
+  }
+  return null;
+}
+
 /** Relative path for an Overleaf Workshop URI path: "/<project>/<file>" -> "overleaf:<project>/<file>". */
 function overleafPath(uriPath) {
   return 'overleaf:' + uriPath.replace(/^\/+/, '');
@@ -175,4 +281,10 @@ module.exports = {
   declaredKinds,
   texAuthorshipSummary,
   overleafPath,
+  words,
+  shingles,
+  overlapShare,
+  aiSourceOf,
+  attributeInsert,
+  SHINGLE_K,
 };

@@ -58,3 +58,38 @@ test('unclosed passages are reported as problems', () => {
 test('overleaf workshop paths drop the leading slash and keep the project name', () => {
   assert.strictEqual(overleafPath('/My Paper/sections/intro.tex'), 'overleaf:My Paper/sections/intro.tex');
 });
+
+const { aiSourceOf, attributeInsert, shingles, overlapShare } = require('../classify');
+const PARA = 'Dual gradient matching aligns the gradients of the selected subset with the full set.';
+
+test('AI chat sources are recognised by host, path and app; only the host is kept', () => {
+  assert.deepStrictEqual(aiSourceOf('https://chatgpt.com/c/123?x=1', null), { host: 'chatgpt.com', app: null, tool: 'ChatGPT' });
+  assert.strictEqual(aiSourceOf('https://www.perplexity.ai/search/x', null).tool, 'Perplexity');
+  assert.strictEqual(aiSourceOf('https://huggingface.co/chat/abc', null).tool, 'HuggingChat');
+  assert.strictEqual(aiSourceOf('https://huggingface.co/papers', null).tool, null);
+  assert.strictEqual(aiSourceOf(null, 'com.anthropic.claudefordesktop').tool, 'Claude');
+  assert.strictEqual(aiSourceOf(null, null), null);
+});
+
+test('pastes are attributed by source, internal moves are ignored', () => {
+  const base = { text: PARA, rangeLength: 0, isUndoRedo: false, matchesClipboard: true, internalOverlap: 0, activeAiTools: [] };
+  assert.strictEqual(attributeInsert({ ...base, source: aiSourceOf('https://claude.ai/chat/1') }).attribution, 'ai_chat_paste');
+  assert.strictEqual(attributeInsert({ ...base, source: aiSourceOf('https://arxiv.org/abs/1') }).attribution, 'web_paste');
+  assert.strictEqual(attributeInsert({ ...base, source: null }).attribution, 'external_paste_unknown');
+  assert.strictEqual(attributeInsert({ ...base, source: aiSourceOf('https://claude.ai/x'), internalOverlap: 0.9 }).attribution, 'internal_move');
+  assert.strictEqual(attributeInsert({ ...base, isUndoRedo: true, source: null }), null);
+});
+
+test('inline completions need an active AI tool, a block insert and no large replaced range', () => {
+  const block = PARA + '\n' + PARA + '\n';
+  const base = { text: block, rangeLength: 0, isUndoRedo: false, matchesClipboard: false, internalOverlap: 0, source: null };
+  assert.strictEqual(attributeInsert({ ...base, activeAiTools: ['copilot'] }).attribution, 'ai_completion_likely');
+  assert.strictEqual(attributeInsert({ ...base, activeAiTools: [] }), null);
+  assert.strictEqual(attributeInsert({ ...base, activeAiTools: ['copilot'], rangeLength: 500 }), null); // formatter / reload
+});
+
+test('overlap share', () => {
+  const s = shingles(PARA);
+  assert.strictEqual(overlapShare(s, new Set(s)), 1);
+  assert.strictEqual(overlapShare(s, new Set()), 0);
+});

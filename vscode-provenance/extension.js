@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const {
   AI_EXTENSIONS, COMPANIONS, classifyChange, texAuthorshipSummary, overleafPath,
+  shingles, overlapShare, aiSourceOf, attributeInsert,
 } = require('./classify');
 
 const DIR = '.writing-provenance';
@@ -19,6 +20,8 @@ const lastHashes = new Map();
 const lastTexSummaries = new Map();
 let lastEnvironment = null;
 let statusItem;
+/** Last known text per open tracked document, kept in memory only, to tell internal cut/paste moves from external pastes. */
+const prevTexts = new Map();
 const CONSENT = 'consent.json';
 const REPORT_DIR = path.join(DIR, 'reports');
 
@@ -132,6 +135,7 @@ function snapshotOf(doc) {
 function record(doc, type, metadata = {}, snap = snapshotOf(doc)) {
   if (!enabled || !eligible(doc)) return;
   const key = doc.uri.toString();
+  if (!prevTexts.has(key)) prevTexts.set(key, snap.text);
   const prior = lastHashes.get(key) || null;
   if (prior === snap.digest && type !== 'document_opened') return;
   const e = {
@@ -164,18 +168,42 @@ async function onChange(e) {
   if (!enabled || !eligible(e.document) || !e.contentChanges.length) return;
   const snap = snapshotOf(e.document);
   const isUndoRedo = e.reason === vscode.TextDocumentChangeReason.Undo || e.reason === vscode.TextDocumentChangeReason.Redo;
+  const key = e.document.uri.toString();
+  const before = prevTexts.has(key) ? prevTexts.get(key) : null;
+  prevTexts.set(key, snap.text);
   let ranges = e.contentChanges.map((c) => classifyChange(c, { isUndoRedo }));
-  if (cfg().get('matchClipboardOnBulkInsert', false) && ranges.some((r) => r.shape === 'bulk_insert')) {
+  const auto = cfg().get('autoAttributeAI', true);
+  const candidates = !isUndoRedo && e.contentChanges.some((c) => c.text.length >= 20);
+  if ((auto || cfg().get('matchClipboardOnBulkInsert', false)) && candidates) {
     let clip = null;
     try { clip = await vscode.env.clipboard.readText(); } catch (_) { clip = null; }
-    if (clip !== null) {
-      // Compared in memory only; clipboard text is never stored or hashed into the log.
-      const norm = (s) => s.replace(/\r\n/g, '\n').trim();
-      const c = norm(clip);
-      ranges = e.contentChanges.map((ch) => classifyChange(ch, {
-        isUndoRedo,
-        clipboardMatch: c.length > 0 && norm(ch.text) === c,
-      }));
+    // The clipboard is compared in memory only; its text is never stored.
+    const norm = (t) => t.replace(/\r\n/g, '\n').trim();
+    const c = clip === null ? '' : norm(clip);
+    const pasted = e.contentChanges.map((ch) => c.length > 0 && norm(ch.text) === c);
+    ranges = e.contentChanges.map((ch, i) => classifyChange(ch, { isUndoRedo, clipboardMatch: clip === null ? null : pasted[i] }));
+    if (auto) {
+      const source = pasted.some(Boolean) ? await clipboardSource() : null;
+      const activeAi = activeAiTools();
+      let known = null; // shingles of all open tracked documents before this change, built lazily
+      for (let i = 0; i < e.contentChanges.length; i++) {
+        const ch = e.contentChanges[i];
+        if (ch.text.length < 20) continue;
+        const ins = shingles(ch.text);
+        let internal = 0;
+        if (pasted[i] && ins.length) {
+          if (!known) {
+            known = new Set(before === null ? [] : shingles(before)); // no earlier text seen: cannot be an internal move within this document
+            for (const d of vscode.workspace.textDocuments) if (d.uri.toString() !== key && eligible(d)) for (const h of shingles(prevTexts.get(d.uri.toString()) || d.getText())) known.add(h);
+          }
+          internal = overlapShare(ins, known);
+        }
+        const a = attributeInsert({ text: ch.text, rangeLength: ch.rangeLength, isUndoRedo, matchesClipboard: pasted[i], internalOverlap: internal, source, activeAiTools: activeAi });
+        if (!a) continue;
+        const { fingerprint, ...fields } = a;
+        Object.assign(ranges[i], fields);
+        if (fingerprint) ranges[i].text_shingles = ins;
+      }
     }
   }
   const shapes = {};
@@ -184,8 +212,40 @@ async function onChange(e) {
     change_count: e.contentChanges.length,
     change_shapes: shapes,
     changed_ranges: ranges,
-    classification_note: 'Edit shape only (typed / small_insert / bulk_insert / deletion / undo_redo). Bulk inserts include pastes, snippets, formatting and AI completions alike.',
+    classification_note: 'Edit shape (typed / small_insert / bulk_insert / deletion / undo_redo) plus, where determinable, attribution (ai_chat_paste / ai_completion_likely / external_paste_unknown / web_paste / internal_move). text_shingles are SHA-256 prefixes of 8-word windows, not text.',
   }, snap);
+}
+
+/** Active AI assistants in this editor (presence, used only to qualify likely inline completions). */
+function activeAiTools() {
+  const tools = [];
+  const app = vscode.env.appName || '';
+  if (/cursor/i.test(app)) tools.push('cursor');
+  if (/windsurf/i.test(app)) tools.push('windsurf');
+  for (const [id, tool] of Object.entries(AI_EXTENSIONS)) {
+    const ext = vscode.extensions.getExtension(id);
+    if (ext && ext.isActive) tools.push(tool);
+  }
+  return [...new Set(tools)];
+}
+
+// JXA reads the source URL Chromium-based browsers (Chrome, Edge, Brave, Arc) attach to copied
+// content, and the nspasteboard.org source-app convention. Only the host / bundle id is kept.
+const JXA_SOURCE = "ObjC.import('AppKit');var pb=$.NSPasteboard.generalPasteboard;" +
+  "function g(t){var s=ObjC.unwrap(pb.stringForType(t));return s?String(s):''}" +
+  "JSON.stringify({url:g('org.chromium.source-url'),app:g('org.nspasteboard.source')})";
+
+function clipboardSource() {
+  if (process.platform !== 'darwin') return Promise.resolve(null);
+  return new Promise((resolve) => {
+    execFile('osascript', ['-l', 'JavaScript', '-e', JXA_SOURCE], { timeout: 1500 }, (err, out) => {
+      if (err) return resolve(null);
+      try {
+        const v = JSON.parse(String(out).trim());
+        resolve(aiSourceOf(v.url || null, v.app || null));
+      } catch (_) { resolve(null); }
+    });
+  });
 }
 
 function recordTexAuthorship(doc, trigger) {
@@ -396,6 +456,7 @@ async function activate(context) {
       }
       lastHashes.delete(d.uri.toString());
       lastTexSummaries.delete(d.uri.toString());
+      prevTexts.delete(d.uri.toString());
     }),
     vscode.extensions.onDidChange(() => recordEnvironment('extensions_changed')),
   );

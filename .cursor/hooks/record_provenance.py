@@ -13,6 +13,12 @@ ROOT = Path(os.environ.get("CURSOR_PROJECT_DIR") or Path.cwd()).resolve()
 STORE = ROOT / ".writing-provenance"
 LOG = STORE / "cursor-events.jsonl"
 CONSENT = STORE / "CURSOR_TRACKING_ENABLED"
+TEXT_EXTS = {".tex", ".bib", ".md", ".rst", ".txt"}
+sys.path.insert(0, str(ROOT / "scripts"))
+try:
+    import text_fingerprint  # fingerprints of AI-written text (hashes of 8-word windows, not text)
+except ImportError:
+    text_fingerprint = None
 
 
 def sha(value):
@@ -56,6 +62,7 @@ def event_payload(data):
             out["response_character_count"] = len(response)
     if name in ("afterFileEdit", "afterTabFileEdit"):
         out["path"] = relative_file(data.get("file_path"))
+        fingerprint = bool(text_fingerprint and out["path"] and Path(out["path"]).suffix.lower() in TEXT_EXTS)
         edits = data.get("edits")
         if isinstance(edits, list):
             out["edit_count"] = len(edits)
@@ -65,12 +72,15 @@ def event_payload(data):
                     continue
                 old = edit.get("old_string", edit.get("old_line", ""))
                 new = edit.get("new_string", edit.get("new_line", ""))
-                summaries.append({
+                summary = {
                     "old_text_sha256": sha(old) if isinstance(old, str) else None,
                     "new_text_sha256": sha(new) if isinstance(new, str) else None,
                     "old_character_count": len(old) if isinstance(old, str) else None,
                     "new_character_count": len(new) if isinstance(new, str) else None,
-                })
+                }
+                if fingerprint and isinstance(new, str):
+                    summary["new_text_shingles"] = text_fingerprint.shingles(new)
+                summaries.append(summary)
             out["edits"] = summaries
     if name in ("sessionStart", "sessionEnd"):
         for key in ("reason", "duration_ms", "is_background_agent", "composer_mode", "final_status", "status"):

@@ -9,14 +9,16 @@
 #   - background collector (macOS LaunchAgent): saved files, Git HEAD, hourly
 #     heartbeats, 6-hourly manifests, OpenTimestamps when available, and an
 #     evidence report regenerated every 6 hours
-#   - VS Code: Writing Provenance (starts recording automatically), TeX Authorship,
-#     Overleaf Workshop
-#   - project files: scripts, Cursor hooks, GitHub Actions workflow, .gitignore,
+#   - VS Code: Writing Provenance (starts recording automatically and attributes
+#     AI pastes / completions without touching your files), Overleaf Workshop
+#   - Claude Code and Cursor hooks that record AI file edits as fingerprints
+#   - project files: scripts, GitHub Actions workflow, .gitignore,
 #     .vscode/extensions.json
 #
 # Options:
 #   -y, --yes        do not ask for confirmation
 #   --with-inlinr    also install the inlinr extension (uploads heartbeats to inlinr.com)
+#   --with-tex-authorship  also install TeX Authorship (manual AI markers as LaTeX comments)
 #   --no-open        do not open the project in VS Code at the end
 #   --status         show what is installed and running for the project
 #   --uninstall      stop collection for the project (evidence is kept)
@@ -26,7 +28,7 @@ set -euo pipefail
 REPO_URL="https://github.com/prateekiiest/research-activity-logger.git"
 TOOLKIT_HOME="${RAL_HOME:-$HOME/research-activity-logger}"
 EXT_ID="prateekiiest.batchcoresets-writing-provenance"
-COMPANIONS=(odv-hu.tex-authorship iamhyc.overleaf-workshop)
+COMPANIONS=(iamhyc.overleaf-workshop)
 
 bold() { printf '\033[1m%s\033[0m\n' "$*"; }
 step() { printf '\n\033[1;34m==>\033[0m \033[1m%s\033[0m\n' "$*"; }
@@ -35,11 +37,12 @@ warn() { printf '  \033[33m!\033[0m %s\n' "$*"; }
 die()  { printf '\033[31mError:\033[0m %s\n' "$*" >&2; exit 1; }
 usage() { sed -n '2,25p' "$0" 2>/dev/null | sed 's/^# \{0,1\}//'; }
 
-MODE=install; YES=0; WITH_INLINR=0; OPEN=1; TARGET=""
+MODE=install; YES=0; WITH_INLINR=0; WITH_TEXA=0; OPEN=1; TARGET=""
 for arg in "$@"; do
   case "$arg" in
     -y|--yes) YES=1 ;;
     --with-inlinr) WITH_INLINR=1 ;;
+    --with-tex-authorship) WITH_TEXA=1 ;;
     --no-open) OPEN=0 ;;
     --status) MODE=status ;;
     --uninstall) MODE=uninstall ;;
@@ -89,6 +92,7 @@ if [[ "$MODE" == status ]]; then
   bold "Research provenance status: $TARGET"
   if python3 "$TOOL_ROOT/scripts/install_macos_provenance.py" --root "$TARGET" --status; then ok "Background collector running"; else warn "Background collector not running"; fi
   if [[ -f "$CONSENT" ]]; then ok "Automatic VS Code recording consented"; else warn "No installer consent recorded (VS Code recording must be enabled by hand)"; fi
+  if grep -q record_ai_edit.py "$TARGET/.claude/settings.json" 2>/dev/null; then ok "Claude Code hook registered"; else warn "Claude Code hook not registered (rerun the installer)"; fi
   if [[ -n "$CODE" ]]; then
     installed="$("$CODE" --list-extensions 2>/dev/null | tr 'A-Z' 'a-z')"
     for id in "$EXT_ID" "${COMPANIONS[@]}"; do
@@ -125,16 +129,18 @@ echo "This will:"
 echo "  - start a background collector (macOS LaunchAgent) that records saved-file hashes and"
 echo "    snapshots, Git HEAD changes, manifests and an evidence report every 6 hours"
 if [[ -n "$CODE" ]]; then
-  echo "  - install VS Code extensions: Writing Provenance, TeX Authorship, Overleaf Workshop$([[ $WITH_INLINR == 1 ]] && echo ', inlinr')"
-  echo "  - start VS Code edit-metadata recording for this project automatically"
+  echo "  - install VS Code extensions: Writing Provenance, Overleaf Workshop$([[ $WITH_TEXA == 1 ]] && echo ', TeX Authorship')$([[ $WITH_INLINR == 1 ]] && echo ', inlinr')"
+  echo "  - start VS Code recording for this project automatically, including automatic attribution of"
+  echo "    AI pastes and completions (the clipboard is compared in memory; nothing is added to your files)"
 else
   echo "  - (VS Code not found: editor extensions will be skipped)"
 fi
-echo "  - add scripts, Cursor hooks, a GitHub Actions workflow and .gitignore entries to the project"
+echo "  - add scripts, Claude Code and Cursor hooks, a GitHub Actions workflow and .gitignore entries"
 echo "  - install the OpenTimestamps client if possible (external timestamps for manifests)"
 echo
 echo "Everything stays on this Mac in $TARGET/.writing-provenance/ (ignored by Git)."
-echo "Nothing is uploaded$([[ $WITH_INLINR == 1 ]] && echo ' except by inlinr, which sends heartbeats to inlinr.com'). No document text is stored by the editor extension."
+echo "Nothing is uploaded$([[ $WITH_INLINR == 1 ]] && echo ' except by inlinr, which sends heartbeats to inlinr.com'). No document text is stored by the editor"
+echo "extension or the hooks; AI-attributed text is kept only as hashed 8-word fingerprints."
 if [[ "$YES" != 1 ]]; then
   printf '\nProceed? [y/N] '
   read -r answer </dev/tty || answer=""
@@ -163,6 +169,9 @@ if [[ -n "$CODE" ]]; then
   for id in "${COMPANIONS[@]}"; do
     "$CODE" --install-extension "$id" >/dev/null 2>&1 && ok "$id" || warn "Could not install $id (check your network)"
   done
+  if [[ "$WITH_TEXA" == 1 ]]; then
+    "$CODE" --install-extension odv-hu.tex-authorship >/dev/null 2>&1 && ok "odv-hu.tex-authorship" || warn "Could not install TeX Authorship"
+  fi
   if [[ "$WITH_INLINR" == 1 ]]; then
     "$CODE" --install-extension inlinr.inlinr-vscode >/dev/null 2>&1 && ok "inlinr.inlinr-vscode (sign in from its status-bar item)" || warn "Could not install inlinr"
   fi
@@ -216,12 +225,13 @@ echo
 bold "All set. Everything now runs automatically."
 cat <<EOF
   - Work as usual in VS Code, Cursor or Overleaf Workshop.
-  - Mark pasted AI text with TeX Authorship: right-click > Paste as… > AI.
+  - AI text is attributed automatically: Claude Code and Cursor edits, pastes from AI chat
+    sites, and likely inline completions. Nothing is written into your .tex files.
   - Overleaf: in Overleaf Workshop use "Open Project Locally" into $TARGET.
   - Report: click "● Provenance" in the VS Code status bar, or open
     .writing-provenance/reports/research-evidence-report.md (refreshed every 6 hours).
   - Commit the added scripts and workflow when convenient:
-      git -C "$TARGET" add scripts .github .gitignore .vscode docs schemas .cursor && git -C "$TARGET" commit -m "Set up research provenance"
+      git -C "$TARGET" add scripts .github .gitignore .vscode docs schemas .cursor .claude && git -C "$TARGET" commit -m "Set up research provenance"
 
   Check:      bash "$TOOL_ROOT/install.sh" --status "$TARGET"
   Uninstall:  bash "$TOOL_ROOT/install.sh" --uninstall "$TARGET"
