@@ -29,18 +29,23 @@ flowchart LR
 
 ## Setup
 
+The one-stop installer sets up all of this:
+
 ```bash
-bash ~/research-activity-logger/scripts/setup_research_provenance.sh --with-companions ~/work/my-paper
+bash <(curl -fsSL https://raw.githubusercontent.com/prateekiiest/research-activity-logger/main/install.sh) ~/work/my-paper
 ```
 
-`--with-companions` installs TeX Authorship and Overleaf Workshop. inlinr is
-never installed automatically because it uploads activity heartbeats to
-inlinr.com; install it yourself if you want its dashboard. The installer also
-adds `.vscode/extensions.json` recommending the companions (only if the project
-has none) and copies `scripts/tex_authorship_audit.py` into the project.
+It installs TeX Authorship and Overleaf Workshop in VS Code. inlinr is
+installed only with `--with-inlinr`, because it uploads activity heartbeats
+to inlinr.com. The installer also copies `scripts/tex_authorship_audit.py` into
+the project, adds `.vscode/extensions.json` recommending the companions (only if
+the project has none), and records your consent so that recording starts in
+VS Code without any further step.
 
-In VS Code run **Writing Provenance: Show Companion Integrations** to see which
-companions and AI assistants are present.
+In VS Code, **● Provenance** in the status bar shows that recording is on;
+click it to generate and open the evidence report. Run **Writing Provenance:
+Show Companion Integrations** to see which companions and AI assistants are
+present.
 
 ## TeX Authorship: declared authorship
 
@@ -105,8 +110,9 @@ folder, so the log is written to:
   repository so everything lands in one `.writing-provenance/`.
 - otherwise, VS Code's private storage for this extension
   (`…/globalStorage/prateekiiest.batchcoresets-writing-provenance/overleaf-workshop-evidence/`).
-  *Writing Provenance: Show Status* prints the exact path. Include it in a
-  report with `python3 scripts/analyze_research_evidence.py --overleaf-workshop-log <path>/.writing-provenance/vscode-events.jsonl`.
+  The report finds and includes this log automatically. To use a specific log
+  instead, pass `--overleaf-workshop-log <path>`; to leave it out, pass
+  `--no-overleaf-autodiscover`.
 
 The macOS collector does not see remote-mode edits. Edits made in the Overleaf
 web editor, outside VS Code, are still visible only after a Git sync.

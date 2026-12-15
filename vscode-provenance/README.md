@@ -4,17 +4,13 @@ Local provenance capture for VS Code document-buffer changes and supported Curso
 
 ## One-command setup (macOS)
 
-From the cloned toolkit repository, run:
-
 ```bash
-bash scripts/setup_research_provenance.sh /absolute/path/to/your/research-git-repository
+bash <(curl -fsSL https://raw.githubusercontent.com/prateekiiest/research-activity-logger/main/install.sh) /absolute/path/to/your/research-project
 ```
 
-Requirements: macOS, Python 3, Git, Node.js/npm, VS Code, and the VS Code `code` command on PATH. If `code` is missing, in VS Code run **Shell Command: Install 'code' command in PATH**, then rerun the installer.
+The installer packages and installs this extension together with TeX Authorship and Overleaf Workshop. It also installs the background collector and project files, and asks for your consent once in the terminal. It records that consent in `.writing-provenance/consent.json`, so the extension starts recording when you open the project: there is no Command Palette step. **● Provenance** in the status bar shows the state; click it to generate and open the evidence report.
 
-The script packages and installs this extension, installs the background filesystem/Git collector into the target project, adds `.writing-provenance/` to `.gitignore`, and installs Cursor hooks only if no existing `.cursor/hooks.json` would be overwritten. Existing Cursor hook configuration is left untouched.
-
-After installation, open the target repository in VS Code and run **Writing Provenance: Initialize This Research Workspace** from the Command Palette. Confirm the modal consent prompts. The extension remembers the opt-in across VS Code restarts. Use **Writing Provenance: Disable Tracking** to stop editor capture.
+Without the installer, open the project and run **Writing Provenance: Initialize This Research Workspace**, then confirm the prompts. **Writing Provenance: Disable Tracking** stops capture, and that choice is respected even when installer consent exists. Deleting `consent.json` (or `install.sh --uninstall`) stops installer-enabled recording the next time the project opens.
 
 ## What is captured
 

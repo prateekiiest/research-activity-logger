@@ -9,6 +9,10 @@ on:
       - "tests/test_analyzer_integrations.py"
       - "vscode-provenance/**"
       - "templates/**"
+      - "install.sh"
+      - "scripts/*.sh"
+      - "scripts/macos_provenance.py"
+      - "scripts/install_macos_provenance.py"
       - ".github/workflows/latex-integrations-checks.yml"
   pull_request:
     paths:
@@ -18,6 +22,10 @@ on:
       - "tests/test_analyzer_integrations.py"
       - "vscode-provenance/**"
       - "templates/**"
+      - "install.sh"
+      - "scripts/*.sh"
+      - "scripts/macos_provenance.py"
+      - "scripts/install_macos_provenance.py"
       - ".github/workflows/latex-integrations-checks.yml"
   workflow_dispatch:
 
@@ -45,6 +53,12 @@ jobs:
           node --check extension.js
           node --check classify.js
           node --test test/classify.test.js
+      - name: Installer syntax and lint
+        run: |
+          bash -n install.sh scripts/install_into_project.sh scripts/setup_research_provenance.sh
+          shellcheck -S warning install.sh scripts/install_into_project.sh scripts/setup_research_provenance.sh
+          python scripts/macos_provenance.py --help | grep -q -- --report-hours
+          python scripts/install_macos_provenance.py --help | grep -q -- --status
       - name: Validate templates
         run: |
           python -m json.tool templates/vscode-extensions.json >/dev/null

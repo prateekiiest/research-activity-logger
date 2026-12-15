@@ -20,6 +20,18 @@ LOGS={
  "VS Code extension":(STORE/"vscode-events.jsonl","insertion"),
 }
 
+EXTENSION_ID="prateekiiest.batchcoresets-writing-provenance"
+
+def overleaf_remote_logs():
+    """Overleaf Workshop remote-mode logs kept in VS Code-family global storage (written when no local folder is open)."""
+    home=Path.home(); found=[]
+    bases=[home/"Library"/"Application Support", home/".config"]
+    for base in bases:
+        for app in ("Code","Code - Insiders","Cursor","VSCodium","Windsurf"):
+            log=base/app/"User"/"globalStorage"/EXTENSION_ID/"overleaf-workshop-evidence"/".writing-provenance"/"vscode-events.jsonl"
+            if log.is_file(): found.append((app,log))
+    return found
+
 def digest(data): return hashlib.sha256(data).hexdigest()
 
 def verify_log(path, ordering):
@@ -205,9 +217,13 @@ def main():
     p.add_argument("--model",default=os.environ.get("OPENAI_MODEL","gpt-4.1-mini"))
     p.add_argument("--tex-timeline",type=int,default=20,metavar="N",help="declared AI share for the last N commits touching .tex files (0 disables)")
     p.add_argument("--overleaf-workshop-log",metavar="PATH",help="also verify and summarize a VS Code log written outside this project (Overleaf Workshop remote mode)")
+    p.add_argument("--no-overleaf-autodiscover",action="store_true",help="do not include Overleaf Workshop remote-mode logs found in VS Code storage")
     args=p.parse_args()
     if args.overleaf_workshop_log:
         LOGS["VS Code extension (Overleaf Workshop remote)"]=(Path(args.overleaf_workshop_log).expanduser(),"insertion")
+    elif not args.no_overleaf_autodiscover:
+        for app,log in overleaf_remote_logs():
+            LOGS[f"VS Code extension (Overleaf Workshop remote, {app})"]=(log,"insertion")
     summary=summarize(args.tex_timeline); review=None
     if args.ai_review:
         try: review=ai_review(summary,args.model)

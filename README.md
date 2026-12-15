@@ -39,130 +39,59 @@ flowchart TD
     I --> J[Reviewed shareable evidence]
 ```
 
-## Quick start
+## Quick start: one command
 
-<details>
-<summary><strong>Before you begin</strong></summary>
-
-The automatic background collector currently targets **macOS**. You will need:
-
-- macOS with Python 3 available as `python3`.
-- Git installed.
-- A local Git working tree for the paper, code, or other research project you want to monitor.
-- Permission to install a user-level LaunchAgent under `~/Library/LaunchAgents/`.
-
-The toolkit repository and the research project are separate: clone this repository once, then install its collector into each research repository you want to monitor.
-
-</details>
-
-### 1. Clone this toolkit
-
-Open Terminal and run:
+On a Mac, run this once per research project (paper, code, or both in one Git repository):
 
 ```bash
-git clone https://github.com/prateekiiest/research-activity-logger.git ~/research-activity-logger
-cd ~/research-activity-logger
+bash <(curl -fsSL https://raw.githubusercontent.com/prateekiiest/research-activity-logger/main/install.sh) ~/work/my-paper
 ```
 
-### 2. One-command setup (recommended)
+Or, from a clone of this repository: `bash install.sh ~/work/my-paper`.
 
-On macOS, with Python 3, Git, Node.js/npm, and VS Code installed, run this once for each research Git repository:
+The installer shows what it will do and asks once. After that, everything runs on its own:
+
+| What | How it happens |
+|---|---|
+| Saved files, snapshots and Git HEAD changes | Background collector (LaunchAgent), starts at login and restarts if it stops |
+| Hash-chained manifests every 6 hours, with OpenTimestamps proofs | Collector; the installer installs the OpenTimestamps client if it can |
+| Evidence report | Rebuilt every 6 hours in `.writing-provenance/reports/`; also one click on **● Provenance** in the VS Code status bar |
+| VS Code edit metadata, edit shapes, installed AI assistants | Writing Provenance extension; starts recording automatically for this project |
+| Declared AI / co-author / reference passages in LaTeX | [TeX Authorship](https://github.com/odv-hu/tex-authorship), installed for you; use *Paste as… → AI* |
+| Overleaf projects | [Overleaf Workshop](https://github.com/overleaf-workshop/Overleaf-Workshop), installed for you; *Open Project Locally* into the project folder |
+| Cursor agent and Tab events | Cursor hooks, enabled for the project |
+| GitHub checks and LaTeX authorship summary on every push | `.github/workflows/research-provenance.yml`, added to the project |
+
+What you need: macOS, Git and Python 3 (the Xcode command line tools). For the VS Code parts, you also need VS Code and Node.js, which is used once to package the extension; with Homebrew the installer installs Node.js itself. The installer finds VS Code even when the `code` command is not on your PATH. If the folder is not a Git repository yet, it runs `git init`.
+
+Options: `--yes` (do not ask), `--with-inlinr` (also install [inlinr](https://github.com/inlinrhq/inlinr-vscode), which uploads activity heartbeats to inlinr.com), `--no-open`.
+
+Two more commands, for checking and stopping:
 
 ```bash
-bash ~/research-activity-logger/scripts/setup_research_provenance.sh ~/work/my-paper
+bash ~/research-activity-logger/install.sh --status ~/work/my-paper
 ```
-
-Add `--with-companions` before the path to also install the TeX Authorship and Overleaf Workshop VS Code extensions (see [companion integrations](docs/companion-integrations.md)).
-
-The installer packages and installs the VS Code extension, installs the background macOS collector, adds the private evidence directory to `.gitignore`, and installs Cursor hooks only if doing so will not overwrite an existing Cursor hook configuration. It does not overwrite your existing project files other than the intended `.gitignore` addition and supplied runtime scripts. The VS Code `code` command must be available on your PATH; if it is not, use VS Code's `Shell Command: Install 'code' command in PATH` command and rerun the installer.
-
-Then open the research project in VS Code and run **Writing Provenance: Initialize This Research Workspace** from the Command Palette. Confirm the consent prompt to enable editor metadata capture. This is the one-time workspace opt-in; tracking remains disabled until you explicitly confirm.
-
-The installer requires internet access once to package the extension through npm. The extension itself makes no network requests and does not upload logs.
-
-### 3. GitHub Actions setup in each research repository
-
-The one-command installer also installs a project-level GitHub Actions workflow at:
-
-```text
-.github/workflows/research-provenance.yml
-```
-
-It installs this workflow only when that path does not already exist. If you already have a workflow with that name, it is preserved; review the template at [templates/research-project-provenance.yml](templates/research-project-provenance.yml) and merge the relevant checks manually.
-
-After installation, commit and push the workflow and the supplied project scripts from your research repository:
 
 ```bash
-git status
-git add .github/workflows scripts .gitignore
-git commit -m "Set up research provenance tracking"
-git push
+bash ~/research-activity-logger/install.sh --uninstall ~/work/my-paper
 ```
 
-Then open the research repository on GitHub and select **Actions** to inspect the `Research provenance` workflow run. It runs on pushes, pull requests, and manual dispatch. You can also start it manually from the workflow page.
+`--status` shows whether the collector is running, which extensions are installed, event counts and the latest verdict. `--uninstall` stops collection and automatic recording and keeps all evidence. After installing, commit the added scripts and workflow in your project when convenient; the installer prints the exact command.
 
-The workflow checks that the installed Python scripts compile and expose their command-line help, guards against accidentally tracking private `.writing-provenance/` records, and validates supported sanitized JSON evidence files when present.
+GitHub-hosted runners cannot see your Mac's local logs. The project workflow checks the committed tooling and summarizes the TeX Authorship markers in committed `.tex` files; it does not verify local activity or prove that AI was or was not used.
 
-**Important scope limitation:** GitHub-hosted runners cannot access your Mac's local VS Code buffers, LaunchAgent, or ignored `.writing-provenance/` event logs. The workflow validates repository tooling and committed/sanitized artifacts; it does not verify local activity, establish that collection was continuously running, or prove that AI was or was not used.
+Everything below this point is optional detail; the installer already did it.
 
+### Manual commands
 
-Run the installer once for each separate Git working tree you want to monitor. If your paper and code are in the same Git repository, install only once. It replaces the toolkit's named runtime scripts in the target `scripts/` directory; keep local modifications to those same-named files elsewhere before running it. If the project already has `.cursor/hooks.json`, it is left untouched and must be merged manually; see [Editor integrations](#editor-integrations).
+| Task | Command (from the project root) |
+|---|---|
+| Verify event chains and snapshots | `python3 scripts/verify_macos_provenance.py --snapshots` |
+| Regenerate the report now | `python3 scripts/analyze_research_evidence.py --output-dir .writing-provenance/reports` |
+| Write a shareable copy of the report | `python3 scripts/analyze_research_evidence.py` (writes `public-evidence/`) |
+| LaTeX authorship declarations only | `python3 scripts/tex_authorship_audit.py --timeline 30` |
 
-### 3. Confirm that the collector is running
-
-From the root of your research project:
-
-```bash
-launchctl list | grep research-activity-logger
-```
-
-The LaunchAgent starts immediately, starts again at login, and is configured to restart after an unexpected exit. To inspect its error log:
-
-```bash
-tail -f .writing-provenance/launchd/stderr.log
-```
-
-### 4. Work normally
-
-Edit and save your manuscript, code, notes, or experiment files as usual. The collector runs in the background; you do not need to keep a terminal process open or write a diary entry for every edit.
-
-The private records are stored in:
-
-```text
-.writing-provenance/
-```
-
-This directory is added to `.gitignore` by the installer. Keep it private; it contains the detailed local evidence records and snapshots.
-
-### 5. Verify the recorded evidence
-
-From the root of the monitored research project:
-
-```bash
-python3 scripts/verify_macos_provenance.py --snapshots
-```
-
-This checks the available event-chain records and saved snapshot hashes.
-
-### 6. Generate a research evidence report
-
-Run:
-
-```bash
-python3 scripts/analyze_research_evidence.py
-```
-
-The analyzer creates:
-
-```text
-public-evidence/
-├── research-evidence-report.md
-└── research-evidence-audit.json
-```
-
-The Markdown file is intended to be readable by a collaborator or reviewer. The JSON file provides a structured audit summary. The default analysis is local and offline.
-
-### 7. Review before sharing
+### Review before sharing
 
 Open both generated files and check that the contents are appropriate for your intended audience. The report is designed to summarize evidence without publishing raw event logs, snapshots, prompts, responses, document contents, absolute paths, or usernames.
 

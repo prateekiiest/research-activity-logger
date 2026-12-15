@@ -1,6 +1,7 @@
 'use strict';
 const vscode = require('vscode');
 const crypto = require('crypto');
+const { execFile } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 const {
@@ -17,6 +18,9 @@ let extensionContext;
 const lastHashes = new Map();
 const lastTexSummaries = new Map();
 let lastEnvironment = null;
+let statusItem;
+const CONSENT = 'consent.json';
+const REPORT_DIR = path.join(DIR, 'reports');
 
 const cfg = () => vscode.workspace.getConfiguration('writingProvenance');
 const hash = (v) => crypto.createHash('sha256').update(v).digest('hex');
@@ -246,6 +250,49 @@ function recordEnvironment(trigger) {
 }
 
 // ---------------------------------------------------------------------------
+// One-stop installer consent, status bar and report
+// ---------------------------------------------------------------------------
+
+/** install.sh writes .writing-provenance/consent.json after the user agrees once in the terminal. */
+function installerConsent() {
+  if (!hasLocalWorkspace()) return null;
+  const file = path.join(root(), DIR, CONSENT);
+  try {
+    const c = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return c && c.schema === 'writing-provenance-consent/v1' && c.vscode_tracking === true ? c : null;
+  } catch (_) { return null; }
+}
+
+function updateStatus() {
+  if (!statusItem) return;
+  if (enabled) {
+    statusItem.text = '$(record) Provenance';
+    statusItem.tooltip = 'Writing Provenance is recording locally (nothing is uploaded). Click to generate and open the evidence report.';
+    statusItem.command = 'writingProvenance.generateReport';
+  } else {
+    statusItem.text = '$(circle-slash) Provenance off';
+    statusItem.tooltip = 'Writing Provenance is not recording in this workspace. Click to enable.';
+    statusItem.command = 'writingProvenance.enable';
+  }
+  if (root()) statusItem.show(); else statusItem.hide();
+}
+
+async function generateReport() {
+  if (!hasLocalWorkspace()) return void vscode.window.showWarningMessage('Open the research project folder (not an Overleaf remote workspace) to generate the report.');
+  const r = root();
+  const script = path.join(r, 'scripts', 'analyze_research_evidence.py');
+  if (!fs.existsSync(script)) return void vscode.window.showWarningMessage('The report scripts are not installed in this project. Run install.sh from research-activity-logger once.');
+  const report = path.join(r, REPORT_DIR, 'research-evidence-report.md');
+  await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Generating research evidence report…' }, () => new Promise((resolve) => {
+    execFile(cfg().get('pythonPath', 'python3'), [script, '--output-dir', REPORT_DIR], { cwd: r, timeout: 300000 }, (err, _out, stderr) => {
+      if (err) vscode.window.showErrorMessage('Report generation failed: ' + (stderr || err.message).toString().slice(0, 300));
+      resolve();
+    });
+  }));
+  if (fs.existsSync(report)) await vscode.commands.executeCommand('markdown.showPreview', vscode.Uri.file(report));
+}
+
+// ---------------------------------------------------------------------------
 // Commands
 // ---------------------------------------------------------------------------
 
@@ -257,13 +304,17 @@ async function enable() {
   if (a !== 'Enable tracking') return;
   enabled = true;
   await extensionContext.workspaceState.update('trackingEnabled', true);
+  await extensionContext.workspaceState.update('enabledBy', 'user');
   baseline();
+  updateStatus();
   vscode.window.showInformationMessage('Writing Provenance enabled for this VS Code window. Logs stay local: ' + paths().dir);
 }
 
 async function disable() {
   enabled = false;
   await extensionContext.workspaceState.update('trackingEnabled', false);
+  await extensionContext.workspaceState.update('enabledBy', 'user');
+  updateStatus();
   vscode.window.showInformationMessage('Writing Provenance disabled.');
 }
 
@@ -335,6 +386,7 @@ async function activate(context) {
     vscode.commands.registerCommand('writingProvenance.verifyLog', verify),
     vscode.commands.registerCommand('writingProvenance.status', status),
     vscode.commands.registerCommand('writingProvenance.integrations', integrations),
+    vscode.commands.registerCommand('writingProvenance.generateReport', generateReport),
     vscode.workspace.onDidChangeTextDocument((e) => { onChange(e).catch(() => { /* never break editing */ }); }),
     vscode.workspace.onDidSaveTextDocument((d) => { record(d, 'document_saved'); recordTexAuthorship(d, 'save'); }),
     vscode.workspace.onDidOpenTextDocument((d) => { record(d, 'document_opened'); recordTexAuthorship(d, 'open'); }),
@@ -347,6 +399,22 @@ async function activate(context) {
     }),
     vscode.extensions.onDidChange(() => recordEnvironment('extensions_changed')),
   );
+  // One-stop install: the terminal installer recorded consent, so start without a Command Palette step.
+  // An explicit Disable from the user is respected; removing the consent file (uninstall) stops installer-enabled tracking.
+  const by = context.workspaceState.get('enabledBy', null);
+  const consent = installerConsent();
+  if (!enabled && consent && by !== 'user') {
+    enabled = true;
+    await context.workspaceState.update('trackingEnabled', true);
+    await context.workspaceState.update('enabledBy', 'installer');
+    append({ event_type: 'tracking_enabled', evidence_class: 'editor_observed', source: 'installer_consent', consent_granted_at_utc: consent.granted_at_utc || null, interpretation: 'Tracking started automatically because the one-stop installer recorded the user\'s consent for this project.' });
+  } else if (enabled && !consent && by === 'installer') {
+    enabled = false;
+    await context.workspaceState.update('trackingEnabled', false);
+  }
+  statusItem = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right, 100);
+  context.subscriptions.push(statusItem);
+  updateStatus();
   if (enabled) baseline();
 }
 
