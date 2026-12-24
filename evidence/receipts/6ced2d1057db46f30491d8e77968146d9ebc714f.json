@@ -1,0 +1,13 @@
+{
+  "commit": "6ced2d1057db46f30491d8e77968146d9ebc714f",
+  "commit_message": "Add MIT license",
+  "parents": [
+    "0dc5c1b2be80b63d16c783dd1848457af2f87924"
+  ],
+  "receipt_type": "compact-git-commit-receipt",
+  "recorded_at_utc": "2026-12-24T04:53:43.807433+00:00",
+  "repository": "prateekiiest/research-activity-logger",
+  "schema_version": 1,
+  "tree": "1ddee28639b4975cd37df145c8009f266ab315b9",
+  "workflow_run": "https://github.com/prateekiiest/research-activity-logger/actions/runs/51512883738"
+}
